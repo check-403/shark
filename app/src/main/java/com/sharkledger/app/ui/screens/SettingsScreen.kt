@@ -1,0 +1,160 @@
+package com.sharkledger.app.ui.screens
+
+import android.content.Context
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.sharkledger.app.data.Backup
+import com.sharkledger.app.data.Downloads
+import com.sharkledger.app.data.Xlsx
+import com.sharkledger.app.ui.C
+import com.sharkledger.app.ui.HLine
+import com.sharkledger.app.ui.LocalRepo
+import com.sharkledger.app.ui.SubPageBar
+import com.sharkledger.app.ui.monthRange
+import java.time.YearMonth
+
+@Composable
+fun SettingsScreen(onBack: () -> Unit) {
+    val repo = LocalRepo.current
+    val context = LocalContext.current
+    var message by remember { mutableStateOf<String?>(null) }
+
+    fun exportExcel() {
+        runCatching {
+            val (f, t) = monthRange(YearMonth.now())
+            val records = repo.recordsBetween(repo.defaultBookId(), f, t)
+            val name = "账单-${YearMonth.now()}.xlsx"
+            val bytes = Xlsx.build(Backup.toXlsxRows(records), "本月账单")
+            val saved = Downloads.save(
+                context, name,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", bytes
+            )
+            if (saved != null) "已导出 ${records.size} 条记录到「下载」" else "导出失败"
+        }.onSuccess { message = it }.onFailure { message = "导出失败：${it.message}" }
+    }
+
+    fun doBackup() {
+        runCatching {
+            val json = Backup.export(repo)
+            val name = "sharkledger-backup-${java.time.LocalDate.now()}.json"
+            val saved = Downloads.save(context, name, "application/json", json.toByteArray())
+            if (saved != null) "备份已保存到「下载」" else "备份失败"
+        }.onSuccess { message = it }.onFailure { message = "备份失败：${it.message}" }
+    }
+
+    val restoreFile = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            runCatching {
+                val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
+                if (Backup.import(repo, text)) "恢复成功" else "文件格式不正确"
+            }.onSuccess { message = it }.onFailure { message = "恢复失败：${it.message}" }
+        }
+    }
+
+    Column(Modifier.fillMaxSize().background(C.Bg)) {
+        SubPageBar("设置", onBack)
+        Column(Modifier.fillSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
+
+            GroupTitle("数据")
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White)) {
+                SettingRow("导出本月账单（Excel）") { exportExcel() }
+                HLine()
+                SettingRow("备份全部数据（JSON）") { doBackup() }
+                HLine()
+                SettingRow("从备份恢复") { restoreFile.launch(arrayOf("application/json", "*/*")) }
+            }
+
+            Spacer(Modifier.height(16.dp))
+            GroupTitle("关于")
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White)) {
+                Row(
+                    Modifier.fillMaxWidth().padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("鲨鱼账本", fontSize = 14.sp, color = C.Ink)
+                        Spacer(Modifier.height(2.dp))
+                        Text("本地优先，数据不离开这台设备", fontSize = 11.sp, color = C.Ink3)
+                    }
+                    Text("v1.0.0", fontSize = 12.sp, color = C.Ink3)
+                }
+            }
+
+            Spacer(Modifier.height(30.dp))
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text("所有金额以「分」为单位存储", fontSize = 11.sp, color = C.Ink3)
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+
+    message?.let {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { message = null },
+            title = { Text("提示") },
+            text = { Text(it, fontSize = 13.sp) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { message = null }) { Text("好", color = C.Ink) }
+            }
+        )
+    }
+}
+
+private fun Modifier.fillSize(): Modifier = this.then(Modifier.fillMaxSize())
+
+@Composable
+private fun GroupTitle(text: String) {
+    Text(
+        text,
+        fontSize = 11.sp,
+        color = C.Ink3,
+        modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)
+    )
+}
+
+@Composable
+private fun SettingRow(label: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 16.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, fontSize = 14.sp, color = C.Ink)
+        Spacer(Modifier.weight(1f))
+        Icon(Icons.Outlined.ChevronRight, null, Modifier.size(18.dp), tint = C.Ink3)
+    }
+}

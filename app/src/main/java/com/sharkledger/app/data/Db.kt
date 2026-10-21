@@ -1,0 +1,595 @@
+package com.sharkledger.app.data
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import kotlinx.coroutines.flow.MutableStateFlow
+import java.util.Calendar
+
+class Db(context: Context) : SQLiteOpenHelper(context.applicationContext, NAME, null, VERSION) {
+
+    companion object {
+        const val NAME = "sharkledger.db"
+        const val VERSION = 1
+    }
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE book(
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              name TEXT NOT NULL,
+              color INTEGER NOT NULL DEFAULT 0,
+              sort INTEGER NOT NULL DEFAULT 0,
+              is_default INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE category(
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              book_id INTEGER NOT NULL DEFAULT 0,
+              name TEXT NOT NULL,
+              icon TEXT NOT NULL DEFAULT 'other',
+              type INTEGER NOT NULL DEFAULT 0,
+              sort INTEGER NOT NULL DEFAULT 0,
+              archived INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE account(
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              name TEXT NOT NULL,
+              type INTEGER NOT NULL DEFAULT 0,
+              initial INTEGER NOT NULL DEFAULT 0,
+              sort INTEGER NOT NULL DEFAULT 0,
+              archived INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE record(
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              book_id INTEGER NOT NULL,
+              type INTEGER NOT NULL,
+              amount INTEGER NOT NULL,
+              category_id INTEGER NOT NULL DEFAULT 0,
+              account_id INTEGER NOT NULL DEFAULT 0,
+              to_account_id INTEGER NOT NULL DEFAULT 0,
+              note TEXT NOT NULL DEFAULT '',
+              labels TEXT NOT NULL DEFAULT '',
+              occurred_at INTEGER NOT NULL,
+              created_at INTEGER NOT NULL,
+              updated_at INTEGER NOT NULL,
+              excluded INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX idx_record_book_time ON record(book_id, occurred_at)")
+        db.execSQL(
+            """
+            CREATE TABLE budget(
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              book_id INTEGER NOT NULL,
+              category_id INTEGER NOT NULL DEFAULT 0,
+              month TEXT NOT NULL,
+              amount INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE label(
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              name TEXT NOT NULL,
+              sort INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE auto_record(
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              book_id INTEGER NOT NULL,
+              type INTEGER NOT NULL DEFAULT 0,
+              amount INTEGER NOT NULL,
+              category_id INTEGER NOT NULL DEFAULT 0,
+              account_id INTEGER NOT NULL DEFAULT 0,
+              note TEXT NOT NULL DEFAULT '',
+              cycle INTEGER NOT NULL DEFAULT 2,
+              day_of_week INTEGER NOT NULL DEFAULT 1,
+              day_of_month INTEGER NOT NULL DEFAULT 1,
+              next_at INTEGER NOT NULL DEFAULT 0,
+              enabled INTEGER NOT NULL DEFAULT 1
+            )
+            """.trimIndent()
+        )
+        seed(db)
+    }
+
+    private fun seed(db: SQLiteDatabase) {
+        val now = System.currentTimeMillis()
+        db.insert("book", null, ContentValues().apply {
+            put("name", "日常账本")
+            put("color", 0xFFCB05)
+            put("sort", 0)
+            put("is_default", 1)
+        })
+
+        var sort = 0
+        Defaults.expense.forEach { (name, icon) ->
+            db.insert("category", null, ContentValues().apply {
+                put("name", name); put("icon", icon); put("type", RecType.EXPENSE); put("sort", sort++)
+            })
+        }
+        sort = 0
+        Defaults.income.forEach { (name, icon) ->
+            db.insert("category", null, ContentValues().apply {
+                put("name", name); put("icon", icon); put("type", RecType.INCOME); put("sort", sort++)
+            })
+        }
+
+        Defaults.accounts.forEachIndexed { index, (name, type) ->
+            db.insert("account", null, ContentValues().apply {
+                put("name", name); put("type", type); put("sort", index); put("initial", 0L)
+            })
+        }
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+}
+
+class Repo(context: Context) {
+
+    val db = Db(context)
+    val version = MutableStateFlow(0)
+
+    private fun bump() {
+        version.value = version.value + 1
+    }
+
+    private fun writable(): SQLiteDatabase = db.writableDatabase
+
+    // ---------------- 基础查询 ----------------
+
+    fun books(): List<Book> {
+        val list = mutableListOf<Book>()
+        writable().rawQuery("SELECT id,name,color,sort,is_default FROM book ORDER BY sort, id", null).use { c ->
+            while (c.moveToNext()) {
+                list += Book(c.getLong(0), c.getString(1), c.getLong(2), c.getInt(3), c.getInt(4) == 1)
+            }
+        }
+        return list
+    }
+
+    fun defaultBookId(): Long = books().firstOrNull { it.isDefault }?.id ?: books().firstOrNull()?.id ?: 1L
+
+    fun categories(type: Int? = null, includeArchived: Boolean = false): List<Category> {
+        val list = mutableListOf<Category>()
+        val where = buildString {
+            append(" WHERE 1=1")
+            if (type != null) append(" AND type=$type")
+            if (!includeArchived) append(" AND archived=0")
+        }
+        writable().rawQuery("SELECT id,book_id,name,icon,type,sort,archived FROM category$where ORDER BY type, sort, id", null).use { c ->
+            while (c.moveToNext()) {
+                list += Category(c.getLong(0), c.getLong(1), c.getString(2), c.getString(3), c.getInt(4), c.getInt(5), c.getInt(6) == 1)
+            }
+        }
+        return list
+    }
+
+    fun accounts(includeArchived: Boolean = false): List<Account> {
+        val list = mutableListOf<Account>()
+        val where = if (includeArchived) "" else " WHERE archived=0"
+        writable().rawQuery("SELECT id,name,type,initial,sort,archived FROM account$where ORDER BY sort, id", null).use { c ->
+            while (c.moveToNext()) {
+                list += Account(c.getLong(0), c.getString(1), c.getInt(2), c.getLong(3), c.getInt(4), c.getInt(5) == 1)
+            }
+        }
+        return list
+    }
+
+    fun labels(): List<LabelItem> {
+        val list = mutableListOf<LabelItem>()
+        writable().rawQuery("SELECT id,name,sort FROM label ORDER BY sort, id", null).use { c ->
+            while (c.moveToNext()) list += LabelItem(c.getLong(0), c.getString(1), c.getInt(2))
+        }
+        return list
+    }
+
+    // ---------------- 流水 ----------------
+
+    private fun mapRecords(sql: String, args: Array<String>): List<RecordItem> {
+        val list = mutableListOf<RecordItem>()
+        writable().rawQuery(sql, args).use { c ->
+            while (c.moveToNext()) {
+                list += RecordItem(
+                    id = c.getLong(0),
+                    bookId = c.getLong(1),
+                    type = c.getInt(2),
+                    amount = c.getLong(3),
+                    categoryId = c.getLong(4),
+                    categoryName = c.getString(5),
+                    categoryIcon = c.getString(6),
+                    accountId = c.getLong(7),
+                    accountName = c.getString(8),
+                    toAccountId = c.getLong(9),
+                    note = c.getString(10),
+                    labels = c.getString(11),
+                    occurredAt = c.getLong(12),
+                    excluded = c.getInt(13) == 1
+                )
+            }
+        }
+        return list
+    }
+
+    private val recordSelect = """
+        SELECT r.id, r.book_id, r.type, r.amount, r.category_id,
+               IFNULL(c.name,''), IFNULL(c.icon,'other'), r.account_id, IFNULL(a.name,''),
+               r.to_account_id, r.note, r.labels, r.occurred_at, r.excluded
+        FROM record r
+        LEFT JOIN category c ON c.id = r.category_id
+        LEFT JOIN account a ON a.id = r.account_id
+    """.trimIndent()
+
+    fun recordsBetween(bookId: Long, from: Long, to: Long): List<RecordItem> =
+        mapRecords(
+            "$recordSelect WHERE r.book_id=? AND r.occurred_at>=? AND r.occurred_at<? ORDER BY r.occurred_at DESC, r.id DESC",
+            arrayOf(bookId.toString(), from.toString(), to.toString())
+        )
+
+    fun recordById(id: Long): RecordItem? =
+        mapRecords("$recordSelect WHERE r.id=?", arrayOf(id.toString())).firstOrNull()
+
+    fun search(bookId: Long, keyword: String, type: Int?, categoryId: Long?, from: Long?, to: Long?): List<RecordItem> {
+        val sb = StringBuilder("$recordSelect WHERE r.book_id=?")
+        val args = mutableListOf(bookId.toString())
+        if (keyword.isNotBlank()) {
+            sb.append(" AND (r.note LIKE ? OR c.name LIKE ?)")
+            args += "%$keyword%"; args += "%$keyword%"
+        }
+        if (type != null) { sb.append(" AND r.type=?"); args += type.toString() }
+        if (categoryId != null && categoryId > 0) { sb.append(" AND r.category_id=?"); args += categoryId.toString() }
+        if (from != null) { sb.append(" AND r.occurred_at>=?"); args += from.toString() }
+        if (to != null) { sb.append(" AND r.occurred_at<?"); args += to.toString() }
+        sb.append(" ORDER BY r.occurred_at DESC, r.id DESC LIMIT 500")
+        return mapRecords(sb.toString(), args.toTypedArray())
+    }
+
+    fun summary(bookId: Long, from: Long, to: Long): MonthSummary {
+        writable().rawQuery(
+            """SELECT IFNULL(SUM(CASE WHEN type=1 THEN amount ELSE 0 END),0),
+                      IFNULL(SUM(CASE WHEN type=0 THEN amount ELSE 0 END),0)
+               FROM record WHERE book_id=? AND occurred_at>=? AND occurred_at<? AND excluded=0""",
+            arrayOf(bookId.toString(), from.toString(), to.toString())
+        ).use { c ->
+            return if (c.moveToFirst()) MonthSummary(c.getLong(0), c.getLong(1)) else MonthSummary(0, 0)
+        }
+    }
+
+    fun categoryTotals(bookId: Long, from: Long, to: Long, type: Int): List<CategoryTotal> {
+        val list = mutableListOf<CategoryTotal>()
+        writable().rawQuery(
+            """SELECT r.category_id, IFNULL(c.name,'未分类'), IFNULL(c.icon,'other'), SUM(r.amount) t
+               FROM record r LEFT JOIN category c ON c.id=r.category_id
+               WHERE r.book_id=? AND r.type=? AND r.occurred_at>=? AND r.occurred_at<? AND r.excluded=0
+               GROUP BY r.category_id ORDER BY t DESC""",
+            arrayOf(bookId.toString(), type.toString(), from.toString(), to.toString())
+        ).use { c ->
+            while (c.moveToNext()) list += CategoryTotal(c.getLong(0), c.getString(1), c.getString(2), c.getLong(3))
+        }
+        return list
+    }
+
+    fun dayTotals(bookId: Long, from: Long, to: Long): List<DayTotal> {
+        val list = mutableListOf<DayTotal>()
+        writable().rawQuery(
+            """SELECT CAST(strftime('%d', r.occurred_at/1000, 'unixepoch', 'localtime') AS INTEGER) d,
+                      IFNULL(SUM(CASE WHEN type=1 THEN amount ELSE 0 END),0),
+                      IFNULL(SUM(CASE WHEN type=0 THEN amount ELSE 0 END),0)
+               FROM record r WHERE r.book_id=? AND r.occurred_at>=? AND r.occurred_at<?
+               GROUP BY d ORDER BY d""",
+            arrayOf(bookId.toString(), from.toString(), to.toString())
+        ).use { c ->
+            while (c.moveToNext()) list += DayTotal(c.getInt(0), c.getLong(1), c.getLong(2))
+        }
+        return list
+    }
+
+    /** 每日净支出序列，用于折线图（按所选粒度聚合）。 */
+    fun trend(bookId: Long, from: Long, to: Long, type: Int, buckets: Int, stepMillis: Long): List<Long> {
+        val arr = LongArray(buckets)
+        writable().rawQuery(
+            "SELECT occurred_at, amount FROM record WHERE book_id=? AND type=? AND occurred_at>=? AND occurred_at<? AND excluded=0",
+            arrayOf(bookId.toString(), type.toString(), from.toString(), to.toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                val idx = ((c.getLong(0) - from) / stepMillis).toInt()
+                if (idx in 0 until buckets) arr[idx] += c.getLong(1)
+            }
+        }
+        return arr.toList()
+    }
+
+    /** 账户余额：initial + 收入 - 支出 ± 转账。 */
+    fun accountBalances(): Map<Long, Long> {
+        val map = HashMap<Long, Long>()
+        writable().rawQuery(
+            """SELECT account_id, SUM(delta) FROM (
+                 SELECT account_id, CASE WHEN type=1 THEN amount ELSE -amount END AS delta FROM record WHERE type IN (0,1)
+                 UNION ALL SELECT account_id, -amount FROM record WHERE type=2
+                 UNION ALL SELECT to_account_id, amount FROM record WHERE type=2 AND to_account_id>0
+               ) GROUP BY account_id""",
+            null
+        ).use { c ->
+            while (c.moveToNext()) map[c.getLong(0)] = c.getLong(1)
+        }
+        val result = HashMap<Long, Long>()
+        accounts(true).forEach { a -> result[a.id] = a.initial + (map[a.id] ?: 0L) }
+        return result
+    }
+
+    // ---------------- 写入 ----------------
+
+    fun addRecord(
+        bookId: Long, type: Int, amount: Long, categoryId: Long, accountId: Long,
+        toAccountId: Long = 0, note: String, labels: String, occurredAt: Long, excluded: Boolean = false
+    ): Long {
+        val now = System.currentTimeMillis()
+        val id = writable().insert("record", null, ContentValues().apply {
+            put("book_id", bookId); put("type", type); put("amount", amount)
+            put("category_id", categoryId); put("account_id", accountId); put("to_account_id", toAccountId)
+            put("note", note); put("labels", labels); put("occurred_at", occurredAt)
+            put("created_at", now); put("updated_at", now); put("excluded", if (excluded) 1 else 0)
+        })
+        bump()
+        return id
+    }
+
+    fun updateRecord(
+        id: Long, type: Int, amount: Long, categoryId: Long, accountId: Long,
+        note: String, labels: String, occurredAt: Long, excluded: Boolean
+    ) {
+        writable().update("record", ContentValues().apply {
+            put("type", type); put("amount", amount); put("category_id", categoryId)
+            put("account_id", accountId); put("note", note); put("labels", labels)
+            put("occurred_at", occurredAt); put("updated_at", System.currentTimeMillis())
+            put("excluded", if (excluded) 1 else 0)
+        }, "id=?", arrayOf(id.toString()))
+        bump()
+    }
+
+    fun deleteRecord(id: Long) {
+        writable().delete("record", "id=?", arrayOf(id.toString()))
+        bump()
+    }
+
+    fun addCategory(name: String, icon: String, type: Int) {
+        val maxSort = writable().rawQuery("SELECT IFNULL(MAX(sort),0) FROM category WHERE type=$type", null).use {
+            if (it.moveToFirst()) it.getInt(0) else 0
+        }
+        writable().insert("category", null, ContentValues().apply {
+            put("book_id", 0); put("name", name); put("icon", icon); put("type", type); put("sort", maxSort + 1)
+        })
+        bump()
+    }
+
+    fun updateCategory(id: Long, name: String, icon: String) {
+        writable().update("category", ContentValues().apply { put("name", name); put("icon", icon) }, "id=?", arrayOf(id.toString()))
+        bump()
+    }
+
+    fun setCategoryArchived(id: Long, archived: Boolean) {
+        writable().update("category", ContentValues().apply { put("archived", if (archived) 1 else 0) }, "id=?", arrayOf(id.toString()))
+        bump()
+    }
+
+    fun addAccount(name: String, type: Int, initial: Long) {
+        val maxSort = writable().rawQuery("SELECT IFNULL(MAX(sort),0) FROM account", null).use {
+            if (it.moveToFirst()) it.getInt(0) else 0
+        }
+        writable().insert("account", null, ContentValues().apply {
+            put("name", name); put("type", type); put("initial", initial); put("sort", maxSort + 1)
+        })
+        bump()
+    }
+
+    fun updateAccount(id: Long, name: String, initial: Long) {
+        writable().update("account", ContentValues().apply { put("name", name); put("initial", initial) }, "id=?", arrayOf(id.toString()))
+        bump()
+    }
+
+    fun addBook(name: String) {
+        val maxSort = writable().rawQuery("SELECT IFNULL(MAX(sort),0) FROM book", null).use {
+            if (it.moveToFirst()) it.getInt(0) else 0
+        }
+        writable().insert("book", null, ContentValues().apply {
+            put("name", name); put("color", 0xFFCB05); put("sort", maxSort + 1); put("is_default", 0)
+        })
+        bump()
+    }
+
+    fun renameBook(id: Long, name: String) {
+        writable().update("book", ContentValues().apply { put("name", name) }, "id=?", arrayOf(id.toString()))
+        bump()
+    }
+
+    fun deleteBook(id: Long) {
+        val w = writable()
+        if (books().size <= 1) return
+        w.delete("record", "book_id=?", arrayOf(id.toString()))
+        w.delete("budget", "book_id=?", arrayOf(id.toString()))
+        w.delete("book", "id=?", arrayOf(id.toString()))
+        bump()
+    }
+
+    fun addLabel(name: String) {
+        val maxSort = writable().rawQuery("SELECT IFNULL(MAX(sort),0) FROM label", null).use {
+            if (it.moveToFirst()) it.getInt(0) else 0
+        }
+        writable().insert("label", null, ContentValues().apply { put("name", name); put("sort", maxSort + 1) })
+        bump()
+    }
+
+    fun deleteLabel(id: Long) {
+        writable().delete("label", "id=?", arrayOf(id.toString()))
+        bump()
+    }
+
+    // ---------------- 预算 ----------------
+
+    fun budgets(bookId: Long, month: String): List<Budget> {
+        val list = mutableListOf<Budget>()
+        writable().rawQuery(
+            "SELECT id,book_id,category_id,month,amount FROM budget WHERE book_id=? AND month=?",
+            arrayOf(bookId.toString(), month)
+        ).use { c ->
+            while (c.moveToNext()) list += Budget(c.getLong(0), c.getLong(1), c.getLong(2), c.getString(3), c.getLong(4))
+        }
+        return list
+    }
+
+    fun setBudget(bookId: Long, categoryId: Long, month: String, amount: Long) {
+        val w = writable()
+        if (amount <= 0) {
+            w.delete("budget", "book_id=? AND category_id=? AND month=?", arrayOf(bookId.toString(), categoryId.toString(), month))
+        } else {
+            val exists = w.rawQuery(
+                "SELECT id FROM budget WHERE book_id=? AND category_id=? AND month=?",
+                arrayOf(bookId.toString(), categoryId.toString(), month)
+            ).use { it.moveToFirst() }
+            if (exists) {
+                w.update("budget", ContentValues().apply { put("amount", amount) }, "book_id=? AND category_id=? AND month=?",
+                    arrayOf(bookId.toString(), categoryId.toString(), month))
+            } else {
+                w.insert("budget", null, ContentValues().apply {
+                    put("book_id", bookId); put("category_id", categoryId); put("month", month); put("amount", amount)
+                })
+            }
+        }
+        bump()
+    }
+
+    // ---------------- 账单统计 ----------------
+
+    /** 有记录的最早时间 */
+    fun firstRecordAt(bookId: Long): Long? =
+        writable().rawQuery("SELECT MIN(occurred_at) FROM record WHERE book_id=?", arrayOf(bookId.toString())).use {
+            if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null
+        }
+
+    fun recordCount(bookId: Long): Int =
+        writable().rawQuery("SELECT COUNT(*) FROM record WHERE book_id=?", arrayOf(bookId.toString())).use {
+            if (it.moveToFirst()) it.getInt(0) else 0
+        }
+
+    fun activeDayCount(bookId: Long): Int =
+        writable().rawQuery(
+            "SELECT COUNT(DISTINCT strftime('%Y-%m-%d', occurred_at/1000, 'unixepoch', 'localtime')) FROM record WHERE book_id=?",
+            arrayOf(bookId.toString())
+        ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+
+    // ---------------- 自动记账 ----------------
+
+    fun autoRecords(): List<AutoRecord> {
+        val list = mutableListOf<AutoRecord>()
+        writable().rawQuery(
+            """SELECT id,book_id,type,amount,category_id,account_id,note,cycle,day_of_week,day_of_month,next_at,enabled
+               FROM auto_record ORDER BY id""",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                list += AutoRecord(
+                    c.getLong(0), c.getLong(1), c.getInt(2), c.getLong(3), c.getLong(4), c.getLong(5),
+                    c.getString(6), c.getInt(7), c.getInt(8), c.getInt(9), c.getLong(10), c.getInt(11) == 1
+                )
+            }
+        }
+        return list
+    }
+
+    /** cycle: 0 每天 1 每周 2 每月 3 每年 */
+    fun addAuto(
+        bookId: Long, type: Int, amount: Long, categoryId: Long, accountId: Long,
+        note: String, cycle: Int, dayOfMonth: Int
+    ) {
+        val now = java.time.LocalDateTime.now()
+        val startDate = java.time.LocalDate.now().let { d ->
+            when (cycle) {
+                0 -> d
+                1 -> d.plusDays(((dayOfMonth - d.dayOfWeek.value + 7) % 7).toLong())
+                2 -> {
+                    val day = dayOfMonth.coerceAtMost(d.lengthOfMonth())
+                    if (day >= d.dayOfMonth) d.withDayOfMonth(day) else d.plusMonths(1).withDayOfMonth(
+                        day.coerceAtMost(d.plusMonths(1).lengthOfMonth())
+                    )
+                }
+                else -> d
+            }
+        }
+        val next = fromLocalMillis(java.time.LocalDateTime.of(startDate, java.time.LocalTime.of(now.hour, 0)))
+        writable().insert("auto_record", null, ContentValues().apply {
+            put("book_id", bookId); put("type", type); put("amount", amount)
+            put("category_id", categoryId); put("account_id", accountId); put("note", note)
+            put("cycle", cycle); put("day_of_week", 1); put("day_of_month", dayOfMonth)
+            put("next_at", next); put("enabled", 1)
+        })
+        bump()
+    }
+
+    fun setAutoEnabled(id: Long, enabled: Boolean) {
+        writable().update("auto_record", ContentValues().apply { put("enabled", if (enabled) 1 else 0) }, "id=?", arrayOf(id.toString()))
+        bump()
+    }
+
+    fun deleteAuto(id: Long) {
+        writable().delete("auto_record", "id=?", arrayOf(id.toString()))
+        bump()
+    }
+
+    /** 补齐所有到期规则，返回新建条数。 */
+    fun runDueAuto(): Int {
+        val now = System.currentTimeMillis()
+        var created = 0
+        val due = autoRecords().filter { it.enabled && it.nextAt in 1..now }
+        due.forEach { rule ->
+            writable().insert("record", null, ContentValues().apply {
+                put("book_id", rule.bookId); put("type", rule.type); put("amount", rule.amount)
+                put("category_id", rule.categoryId); put("account_id", rule.accountId)
+                put("note", rule.note); put("labels", ""); put("occurred_at", rule.nextAt)
+                put("created_at", now); put("updated_at", now); put("excluded", 0)
+            })
+            created++
+            val next = nextOccurrence(rule)
+            writable().update("auto_record", ContentValues().apply { put("next_at", next) }, "id=?", arrayOf(rule.id.toString()))
+        }
+        if (created > 0) bump()
+        return created
+    }
+
+    private fun nextOccurrence(rule: AutoRecord): Long {
+        val zone = java.time.ZoneId.systemDefault()
+        val dt = java.time.Instant.ofEpochMilli(rule.nextAt).atZone(zone).toLocalDateTime()
+        val next = when (rule.cycle) {
+            0 -> dt.plusDays(1)
+            1 -> dt.plusWeeks(1)
+            2 -> dt.plusMonths(1)
+            else -> dt.plusYears(1)
+        }
+        return next.atZone(zone).toInstant().toEpochMilli()
+    }
+
+    private fun fromLocalMillis(dt: java.time.LocalDateTime): Long =
+        dt.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+
+    fun mutate(block: () -> Unit) {
+        block(); bump()
+    }
+}

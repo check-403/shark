@@ -1,0 +1,401 @@
+package com.sharkledger.app.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.sharkledger.app.data.Account
+import com.sharkledger.app.data.Book
+import com.sharkledger.app.data.Category
+import com.sharkledger.app.data.LabelItem
+import com.sharkledger.app.data.RecType
+import com.sharkledger.app.ui.C
+import com.sharkledger.app.ui.CategoryBadge
+import com.sharkledger.app.ui.HLine
+import com.sharkledger.app.ui.Ico
+import com.sharkledger.app.ui.LocalRepo
+import com.sharkledger.app.ui.Segmented
+import com.sharkledger.app.ui.SubPageBar
+import com.sharkledger.app.ui.money
+import com.sharkledger.app.ui.parseAmountToCents
+import com.sharkledger.app.ui.rememberData
+
+@Composable
+private fun SimpleBar(title: String, onBack: () -> Unit, action: (@Composable () -> Unit)? = null) {
+    SubPageBar(title, onBack, action)
+}
+
+/* ---------------- 账本 ---------------- */
+
+@Composable
+fun BooksScreen(onBack: () -> Unit) {
+    val repo = LocalRepo.current
+    val books = rememberData(initial = emptyList<Book>()) { repo.books() }
+    var add by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<Book?>(null) }
+
+    Column(Modifier.fillMaxSize().background(C.Bg)) {
+        SimpleBar("我的账本", onBack) {
+            Box(
+                Modifier.size(40.dp).clip(CircleShape).clickable { add = true },
+                contentAlignment = Alignment.Center
+            ) { Icon(Icons.Outlined.Add, "新建", Modifier.size(21.dp), tint = C.Ink) }
+        }
+        LazyColumn(Modifier.fillMaxSize().padding(12.dp)) {
+            items(books, key = { it.id }) { b ->
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                        .clip(RoundedCornerShape(14.dp)).background(Color.White)
+                        .clickable { editing = b }.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        Modifier.size(36.dp).clip(CircleShape).background(C.BrandSoft),
+                        contentAlignment = Alignment.Center
+                    ) { Text("账", fontSize = 14.sp, color = Color(0xFF7A5B00)) }
+                    Spacer(Modifier.width(12.dp))
+                    Text(b.name, fontSize = 15.sp, color = C.Ink)
+                    if (b.isDefault) {
+                        Spacer(Modifier.width(8.dp))
+                        Text("默认", fontSize = 10.sp, color = C.Ink3)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    if (books.size > 1) {
+                        Icon(
+                            Icons.Outlined.Delete, "删除", Modifier.size(19.dp)
+                                .clickable { repo.deleteBook(b.id) }, tint = C.Ink3
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (add) {
+        TextInputDialog("新建账本", "", "账本名称") { name ->
+            if (name.isNotBlank()) repo.addBook(name)
+            add = false
+        }
+    }
+    editing?.let { b ->
+        TextInputDialog("重命名账本", b.name, "账本名称") { name ->
+            if (name.isNotBlank()) repo.renameBook(b.id, name)
+            editing = null
+        }
+    }
+}
+
+/* ---------------- 分类 ---------------- */
+
+@Composable
+fun CategoriesScreen(onBack: () -> Unit) {
+    val repo = LocalRepo.current
+    var type by remember { mutableStateOf(RecType.EXPENSE) }
+    val cats = rememberData(type, initial = emptyList<Category>()) { repo.categories(type) }
+    var editing by remember { mutableStateOf<Category?>(null) }
+    var adding by remember { mutableStateOf(false) }
+
+    Column(Modifier.fillMaxSize().background(C.Bg)) {
+        SimpleBar("分类管理", onBack) {
+            Box(
+                Modifier.size(40.dp).clip(CircleShape).clickable { adding = true },
+                contentAlignment = Alignment.Center
+            ) { Icon(Icons.Outlined.Add, "新增", Modifier.size(21.dp), tint = C.Ink) }
+        }
+        Column(Modifier.padding(16.dp, 12.dp)) {
+            Segmented(listOf("支出", "收入"), if (type == RecType.EXPENSE) 0 else 1, {
+                type = if (it == 0) RecType.EXPENSE else RecType.INCOME
+            })
+        }
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(4),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 8.dp, end = 8.dp, bottom = 24.dp)
+        ) {
+            items(cats, key = { it.id }) { cat ->
+                Column(
+                    Modifier.padding(vertical = 10.dp).clip(RoundedCornerShape(12.dp))
+                        .clickable { editing = cat }.padding(vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    CategoryBadge(cat.icon, size = 46)
+                    Spacer(Modifier.height(6.dp))
+                    Text(cat.name, fontSize = 12.sp, color = C.Ink2)
+                }
+            }
+        }
+    }
+
+    editing?.let { cat ->
+        CategoryEditDialog(cat) { name, icon ->
+            repo.updateCategory(cat.id, name, icon)
+            editing = null
+        }
+    }
+    if (adding) {
+        CategoryEditDialog(null) { name, icon ->
+            repo.addCategory(name, icon, type)
+            adding = false
+        }
+    }
+}
+
+/* ---------------- 账户 ---------------- */
+
+@Composable
+fun AccountsScreen(onBack: () -> Unit) {
+    val repo = LocalRepo.current
+    val accounts = rememberData(initial = emptyList<Account>()) { repo.accounts() }
+    val balances = rememberData(accounts, initial = emptyMap<Long, Long>()) { repo.accountBalances() }
+    var adding by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<Account?>(null) }
+
+    Column(Modifier.fillMaxSize().background(C.Bg)) {
+        SimpleBar("账户管理", onBack) {
+            Box(
+                Modifier.size(40.dp).clip(CircleShape).clickable { adding = true },
+                contentAlignment = Alignment.Center
+            ) { Icon(Icons.Outlined.Add, "新增", Modifier.size(21.dp), tint = C.Ink) }
+        }
+        val asset = accounts.filter { it.type != 2 }.sumOf { balances[it.id] ?: 0L }
+        val debt = accounts.filter { it.type == 2 }.sumOf { -(balances[it.id] ?: 0L) }
+        Column(Modifier.fillMaxWidth().background(C.Brand).padding(18.dp)) {
+            Text("净资产", fontSize = 11.sp, color = Color(0xB3000000))
+            Spacer(Modifier.height(3.dp))
+            Text(money(asset - debt), fontSize = 26.sp, fontWeight = FontWeight.Medium, color = C.Ink)
+            Spacer(Modifier.height(10.dp))
+            Row {
+                Text("资产 ${money(asset)}", fontSize = 11.sp, color = Color(0x99000000))
+                Spacer(Modifier.width(14.dp))
+                Text("负债 ${money(debt)}", fontSize = 11.sp, color = Color(0x99000000))
+            }
+        }
+        LazyColumn(Modifier.fillMaxSize().padding(12.dp)) {
+            items(accounts, key = { it.id }) { a ->
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(14.dp))
+                        .background(Color.White).clickable { editing = a }.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        Modifier.size(34.dp).clip(CircleShape).background(C.IconCircle),
+                        contentAlignment = Alignment.Center
+                    ) { Icon(Ico.account(a.type), null, Modifier.size(17.dp), tint = C.Ink) }
+                    Spacer(Modifier.width(12.dp))
+                    Text(a.name, fontSize = 15.sp, color = C.Ink)
+                    Spacer(Modifier.weight(1f))
+                    Text(money(balances[a.id] ?: 0), fontSize = 15.sp, color = C.Ink)
+                }
+            }
+        }
+    }
+
+    if (adding) {
+        AccountEditDialog(null) { name, initial ->
+            repo.addAccount(name, 0, initial)
+            adding = false
+        }
+    }
+    editing?.let { a ->
+        AccountEditDialog(a) { name, initial ->
+            repo.updateAccount(a.id, name, initial)
+            editing = null
+        }
+    }
+}
+
+/* ---------------- 标签 ---------------- */
+
+@Composable
+fun LabelsScreen(onBack: () -> Unit) {
+    val repo = LocalRepo.current
+    val labels = rememberData(initial = emptyList<LabelItem>()) { repo.labels() }
+    var adding by remember { mutableStateOf(false) }
+
+    Column(Modifier.fillMaxSize().background(C.Bg)) {
+        SimpleBar("标签管理", onBack) {
+            Box(
+                Modifier.size(40.dp).clip(CircleShape).clickable { adding = true },
+                contentAlignment = Alignment.Center
+            ) { Icon(Icons.Outlined.Add, "新增", Modifier.size(21.dp), tint = C.Ink) }
+        }
+        if (labels.isEmpty()) {
+            Box(Modifier.fillMaxSize().padding(40.dp), contentAlignment = Alignment.Center) {
+                Text("给记录打标签，方便按场景统计", fontSize = 12.sp, color = C.Ink3)
+            }
+        } else {
+            LazyColumn(Modifier.fillMaxSize().padding(12.dp)) {
+                items(labels, key = { it.id }) { l ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(14.dp))
+                            .background(Color.White).padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("# ${l.name}", fontSize = 14.sp, color = C.Ink)
+                        Spacer(Modifier.weight(1f))
+                        Icon(
+                            Icons.Outlined.Delete, "删除", Modifier.size(18.dp)
+                                .clickable { repo.deleteLabel(l.id) }, tint = C.Ink3
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (adding) {
+        TextInputDialog("新增标签", "", "标签名") { name ->
+            if (name.isNotBlank()) repo.addLabel(name)
+            adding = false
+        }
+    }
+}
+
+/* ---------------- 通用弹窗 ---------------- */
+
+@Composable
+fun TextInputDialog(
+    title: String,
+    initial: String,
+    placeholder: String,
+    onDone: (String) -> Unit
+) {
+    var text by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = { onDone("") },
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                singleLine = true,
+                placeholder = { Text(placeholder, fontSize = 13.sp) }
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onDone(text.trim()) }) { Text("确定", color = C.Ink) }
+        },
+        dismissButton = { TextButton(onClick = { onDone("") }) { Text("取消", color = C.Ink2) } }
+    )
+}
+
+@Composable
+private fun AccountEditDialog(account: Account?, onDone: (String, Long) -> Unit) {
+    var name by remember { mutableStateOf(account?.name ?: "") }
+    var initial by remember {
+        mutableStateOf(if (account == null || account.initial == 0L) "" else (account.initial / 100.0).toString())
+    }
+    AlertDialog(
+        onDismissRequest = { onDone("", 0) },
+        title = { Text(if (account == null) "新增账户" else "编辑账户") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    singleLine = true,
+                    placeholder = { Text("账户名称", fontSize = 13.sp) }
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = initial,
+                    onValueChange = { v ->
+                        if (v.isEmpty() || v.matches(Regex("^-?\\d{0,9}(\\.\\d{0,2})?$"))) initial = v
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    placeholder = { Text("初始余额（可为负）", fontSize = 13.sp) }
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (name.isNotBlank()) {
+                    val cents = (initial.toDoubleOrNull() ?: 0.0)
+                    onDone(name.trim(), Math.round(cents * 100))
+                } else onDone("", 0)
+            }) { Text("保存", color = C.Ink) }
+        },
+        dismissButton = { TextButton(onClick = { onDone("", 0) }) { Text("取消", color = C.Ink2) } }
+    )
+}
+
+@Composable
+private fun CategoryEditDialog(cat: Category?, onDone: (String, String) -> Unit) {
+    var name by remember { mutableStateOf(cat?.name ?: "") }
+    var icon by remember { mutableStateOf(cat?.icon ?: "other") }
+    AlertDialog(
+        onDismissRequest = { onDone("", "") },
+        title = { Text(if (cat == null) "新增分类" else "编辑分类") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { if (it.length <= 8) name = it },
+                    singleLine = true,
+                    placeholder = { Text("分类名称", fontSize = 13.sp) }
+                )
+                Spacer(Modifier.height(12.dp))
+                androidx.compose.foundation.layout.Box(Modifier.height(220.dp)) {
+                    LazyVerticalGrid(columns = GridCells.Fixed(7)) {
+                        items(Ico.keys) { key ->
+                            Box(
+                                Modifier.padding(4.dp).size(40.dp).clip(CircleShape)
+                                    .background(if (key == icon) C.Brand else Color.Transparent)
+                                    .clickable { icon = key },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Ico.category(key), null, Modifier.size(20.dp), tint = C.Ink)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { if (name.isNotBlank()) onDone(name.trim(), icon) else onDone("", "") }) {
+                Text("保存", color = C.Ink)
+            }
+        },
+        dismissButton = { TextButton(onClick = { onDone("", "") }) { Text("取消", color = C.Ink2) } }
+    )
+}

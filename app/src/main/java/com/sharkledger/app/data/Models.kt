@@ -1,0 +1,90 @@
+package com.sharkledger.app.data
+
+/** 记录类型。金额一律为「分」，正数存储，方向由类型表达。 */
+object RecType {
+    const val EXPENSE = 0
+    const val INCOME = 1
+    const val TRANSFER = 2
+}
+
+data class Book(
+    val id: Long,
+    val name: String,
+    val color: Long,
+    val sort: Int,
+    val isDefault: Boolean
+)
+
+data class Category(
+    val id: Long,
+    val bookId: Long,
+    val name: String,
+    val icon: String,
+    val type: Int,
+    val sort: Int,
+    val archived: Boolean = false
+)
+
+data class Account(
+    val id: Long,
+    val name: String,
+    val type: Int,
+    val initial: Long,
+    val sort: Int,
+    val archived: Boolean = false
+)
+
+data class RecordItem(
+    val id: Long,
+    val bookId: Long,
+    val type: Int,
+    val amount: Long,
+    val categoryId: Long,
+    val categoryName: String,
+    val categoryIcon: String,
+    val accountId: Long,
+    val accountName: String,
+    val toAccountId: Long,
+    val note: String,
+    val labels: String,
+    val occurredAt: Long,
+    val excluded: Boolean
+)
+
+data class Budget(
+    val id: Long,
+    val bookId: Long,
+    val categoryId: Long,
+    val month: String,
+    val amount: Long
+)
+
+data class LabelItem(val id: Long, val name: String, val sort: Int)
+
+data class AutoRecord(
+    val id: Long,
+    val bookId: Long,
+    val type: Int,
+    val amount: Long,
+    val categoryId: Long,
+    val accountId: Long,
+    val note: String,
+    val cycle: Int,
+    val dayOfWeek: Int,
+    val dayOfMonth: Int,
+    val nextAt: Long,
+    val enabled: Boolean
+)
+
+data class CategoryTotal(
+    val categoryId: Long,
+    val name: String,
+    val icon: String,
+    val total: Long
+)
+
+data class DayTotal(val day: Int, val income: Long, val expense: Long)
+
+data class MonthSummary(val income: Long, val expense: Long) {
+    val balance: Long get() = income - expense
+}

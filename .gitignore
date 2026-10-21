@@ -1,0 +1,22 @@
+# Gradle
+.gradle/
+build/
+app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.hprof
+
+# Android Studio / IntelliJ
+*.iml
+.idea/
+local.properties
+
+# 构建产物
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# macOS
+.DS_Store

@@ -1,0 +1,216 @@
+package com.sharkledger.app
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.PieChart
+import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.sharkledger.app.ui.C
+import com.sharkledger.app.ui.LocalRepo
+import com.sharkledger.app.ui.SharkTheme
+import com.sharkledger.app.ui.screens.AccountsScreen
+import com.sharkledger.app.ui.screens.AddRecordScreen
+import com.sharkledger.app.ui.screens.AutoRecordScreen
+import com.sharkledger.app.ui.screens.BooksScreen
+import com.sharkledger.app.ui.screens.BudgetScreen
+import com.sharkledger.app.ui.screens.CalendarScreen
+import com.sharkledger.app.ui.screens.CategoriesScreen
+import com.sharkledger.app.ui.screens.ChartScreen
+import com.sharkledger.app.ui.screens.DiscoverScreen
+import com.sharkledger.app.ui.screens.LabelsScreen
+import com.sharkledger.app.ui.screens.MeScreen
+import com.sharkledger.app.ui.screens.RecordsScreen
+import com.sharkledger.app.ui.screens.SearchScreen
+import com.sharkledger.app.ui.screens.SettingsScreen
+import com.sharkledger.app.ui.screens.YearBillScreen
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        val repo = (application as SharkApp).repo
+        setContent {
+            SharkTheme {
+                CompositionLocalProvider(LocalRepo provides repo) {
+                    AppRoot()
+                }
+            }
+        }
+    }
+}
+
+private data class Tab(val route: String, val label: String, val icon: ImageVector)
+
+private val tabs = listOf(
+    Tab("records", "明细", Icons.Outlined.ReceiptLong),
+    Tab("chart", "图表", Icons.Outlined.PieChart),
+    Tab("discover", "发现", Icons.Outlined.Explore),
+    Tab("me", "我的", Icons.Outlined.Person)
+)
+
+@Composable
+fun AppRoot() {
+    val repo = LocalRepo.current
+    val nav = rememberNavController()
+    val backStack by nav.currentBackStackEntryAsState()
+    val route = backStack?.destination?.route ?: "records"
+    val showBar = route in listOf("records", "chart", "discover", "me")
+
+    LaunchedEffect(Unit) { repo.runDueAuto() }
+
+    Column(Modifier.fillMaxSize().background(C.Bg)) {
+        Box(Modifier.weight(1f)) {
+            NavHost(nav, startDestination = "records", modifier = Modifier.fillMaxSize()) {
+                composable("records") {
+                    RecordsScreen(
+                        onOpenAdd = { nav.navigate("add?recordId=-1") },
+                        onEdit = { id -> nav.navigate("add?recordId=$id") },
+                        onOpenCalendar = { nav.navigate("calendar") },
+                        onOpenSearch = { nav.navigate("search") },
+                        onOpenBudget = { nav.navigate("budget") },
+                        onOpenBooks = { nav.navigate("books") },
+                        onOpenChart = { nav.navigate("chart") },
+                        onOpenAccounts = { nav.navigate("accounts") }
+                    )
+                }
+                composable("chart") {
+                    ChartScreen(onBack = { nav.popBackStack() }, onOpenCategory = { })
+                }
+                composable("discover") {
+                    DiscoverScreen(
+                        onOpenBudget = { nav.navigate("budget") },
+                        onOpenAccounts = { nav.navigate("accounts") },
+                        onOpenCalendar = { nav.navigate("calendar") },
+                        onOpenSearch = { nav.navigate("search") },
+                        onOpenChart = { nav.navigate("chart") },
+                        onOpenYearBill = { nav.navigate("yearbill") }
+                    )
+                }
+                composable("me") {
+                    MeScreen(
+                        onOpenBooks = { nav.navigate("books") },
+                        onOpenCategories = { nav.navigate("categories") },
+                        onOpenAccounts = { nav.navigate("accounts") },
+                        onOpenLabels = { nav.navigate("labels") },
+                        onOpenSettings = { nav.navigate("settings") },
+                        onOpenBudget = { nav.navigate("budget") },
+                        onOpenAuto = { nav.navigate("auto") },
+                        onOpenYearBill = { nav.navigate("yearbill") }
+                    )
+                }
+                composable(
+                    "add?recordId={recordId}",
+                    arguments = listOf(navArgument("recordId") { type = NavType.LongType; defaultValue = -1L })
+                ) { entry ->
+                    AddRecordScreen(
+                        recordId = entry.arguments?.getLong("recordId") ?: -1L,
+                        onDone = { nav.popBackStack() }
+                    )
+                }
+                composable("calendar") { CalendarScreen(onBack = { nav.popBackStack() }) }
+                composable("search") { SearchScreen(onBack = { nav.popBackStack() }) }
+                composable("budget") { BudgetScreen(onBack = { nav.popBackStack() }) }
+                composable("books") { BooksScreen(onBack = { nav.popBackStack() }) }
+                composable("categories") { CategoriesScreen(onBack = { nav.popBackStack() }) }
+                composable("accounts") { AccountsScreen(onBack = { nav.popBackStack() }) }
+                composable("labels") { LabelsScreen(onBack = { nav.popBackStack() }) }
+                composable("settings") { SettingsScreen(onBack = { nav.popBackStack() }) }
+                composable("auto") { AutoRecordScreen(onBack = { nav.popBackStack() }) }
+                composable("yearbill") { YearBillScreen(onBack = { nav.popBackStack() }) }
+            }
+        }
+        if (showBar) {
+            SharkBottomBar(route, onTab = { target ->
+                nav.navigate(target) {
+                    popUpTo("records") { saveState = true }
+                    launchSingleTop = true
+                    restoreState = true
+                }
+            }, onAdd = { nav.navigate("add?recordId=-1") })
+        }
+    }
+}
+
+@Composable
+private fun SharkBottomBar(current: String, onTab: (String) -> Unit, onAdd: () -> Unit) {
+    Box(Modifier.fillMaxWidth().background(Color.White).navigationBarsPadding()) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(C.Line))
+        Row(
+            Modifier.fillMaxWidth().height(58.dp).padding(top = 1.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            tabs.forEachIndexed { index, tab ->
+                if (index == 2) {
+                    Box(Modifier.weight(1f))
+                }
+                val active = tab.route == current
+                Column(
+                    Modifier.weight(1f).fillMaxWidth().clickable { onTab(tab.route) }.padding(vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        tab.icon,
+                        tab.label,
+                        Modifier.size(22.dp),
+                        tint = if (active) C.Ink else C.Ink3
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        tab.label,
+                        fontSize = 10.sp,
+                        color = if (active) C.Ink else C.Ink3,
+                        fontWeight = if (active) FontWeight.Medium else FontWeight.Normal
+                    )
+                }
+            }
+        }
+        Box(
+            Modifier.align(Alignment.TopCenter).offset(y = (-24).dp)
+                .size(60.dp).clip(CircleShape).background(C.Brand).clickable { onAdd() },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Outlined.Add, "记账", Modifier.size(30.dp), tint = C.Ink)
+        }
+    }
+}

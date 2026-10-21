@@ -1,0 +1,327 @@
+package com.sharkledger.app.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.PieChart
+import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.sharkledger.app.data.MonthSummary
+import com.sharkledger.app.data.RecType
+import com.sharkledger.app.data.RecordItem
+import com.sharkledger.app.ui.C
+import com.sharkledger.app.ui.LocalRepo
+import com.sharkledger.app.ui.CategoryBadge
+import com.sharkledger.app.ui.EmptyView
+import com.sharkledger.app.ui.MonthPickerDialog
+import com.sharkledger.app.ui.dayTitle
+import com.sharkledger.app.ui.money
+import com.sharkledger.app.ui.monthRange
+import com.sharkledger.app.ui.rememberData
+import com.sharkledger.app.ui.timeText
+import com.sharkledger.app.ui.toLocal
+import java.time.YearMonth
+
+@Composable
+fun RecordsScreen(
+    onOpenAdd: () -> Unit,
+    onEdit: (Long) -> Unit,
+    onOpenCalendar: () -> Unit,
+    onOpenSearch: () -> Unit,
+    onOpenBudget: () -> Unit,
+    onOpenBooks: () -> Unit,
+    onOpenChart: () -> Unit,
+    onOpenAccounts: () -> Unit
+) {
+    val repo = LocalRepo.current
+    var ym by remember { mutableStateOf(YearMonth.now()) }
+    var pickMonth by remember { mutableStateOf(false) }
+    var pendingDelete by remember { mutableStateOf<RecordItem?>(null) }
+
+    val bookId = rememberData(initial = 0L) { repo.defaultBookId() }
+    val bookName = rememberData(initial = "") { repo.books().firstOrNull { it.id == repo.defaultBookId() }?.name ?: "" }
+    val records = rememberData(bookId, ym, initial = emptyList<RecordItem>()) {
+        val (from, to) = monthRange(ym)
+        repo.recordsBetween(bookId, from, to)
+    }
+    val summary = rememberData(bookId, ym, initial = MonthSummary(0, 0)) {
+        val (from, to) = monthRange(ym)
+        repo.summary(bookId, from, to)
+    }
+
+    val grouped = remember(records) {
+        records.groupBy { toLocal(it.occurredAt).toLocalDate() }.toSortedMap(compareByDescending { it })
+    }
+
+    Column(Modifier.fillMaxSize().background(C.Bg)) {
+
+        Column(
+            Modifier.fillMaxWidth().background(C.Brand)
+                .statusBarsPadding()
+                .padding(bottom = 26.dp)
+        ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp, top = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        Modifier.clip(RoundedCornerShape(20.dp)).clickable { onOpenBooks() }
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(bookName, fontSize = 12.sp, color = Color(0xCC000000))
+                        Icon(Icons.Outlined.ArrowDropDown, null, Modifier.size(16.dp), tint = Color(0x99000000))
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Icon(
+                        Icons.Outlined.CalendarMonth, "日历", Modifier.size(21.dp)
+                            .clickable { onOpenCalendar() }, tint = Color(0xCC000000)
+                    )
+                    Spacer(Modifier.width(16.dp))
+                    Icon(
+                        Icons.Outlined.Search, "搜索", Modifier.size(21.dp)
+                            .clickable { onOpenSearch() }, tint = Color(0xCC000000)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                }
+
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 6.dp),
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("${ym.year}年", fontSize = 11.sp, color = Color(0xB3000000))
+                        Row(
+                            Modifier.clickable { pickMonth = true },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("${ym.monthValue}", fontSize = 34.sp, fontWeight = FontWeight.SemiBold, color = C.Ink)
+                            Text("月", fontSize = 15.sp, color = C.Ink, modifier = Modifier.padding(start = 1.dp, bottom = 4.dp))
+                            Icon(
+                                Icons.Outlined.ArrowDropDown, null, Modifier.size(20.dp).padding(top = 6.dp),
+                                tint = Color(0xAA000000)
+                            )
+                        }
+                    }
+                    Column(horizontalAlignment = Alignment.Start) {
+                        Text("收入", fontSize = 11.sp, color = Color(0xB3000000))
+                        Spacer(Modifier.height(2.dp))
+                        Text(money(summary.income, symbol = false), fontSize = 19.sp, fontWeight = FontWeight.Medium, color = C.Ink)
+                    }
+                    Spacer(Modifier.width(26.dp))
+                    Column(horizontalAlignment = Alignment.Start) {
+                        Text("支出", fontSize = 11.sp, color = Color(0xB3000000))
+                        Spacer(Modifier.height(2.dp))
+                        Text(money(summary.expense, symbol = false), fontSize = 19.sp, fontWeight = FontWeight.Medium, color = C.Ink)
+                    }
+                }
+            }
+
+        QuickEntries(
+            modifier = Modifier.padding(horizontal = 12.dp).offsetY(-22),
+            onBill = onOpenChart,
+            onBudget = onOpenBudget,
+            onAssets = onOpenAccounts,
+            onCalendar = onOpenCalendar,
+            onMore = onOpenBooks
+        )
+
+        Spacer(Modifier.height(4.dp))
+
+        if (records.isEmpty()) {
+            EmptyView("本月还没有记录，点下方 + 记一笔")
+        } else {
+            LazyColumn(Modifier.fillMaxSize()) {
+                grouped.forEach { (date, list) ->
+                    item(key = "h$date") {
+                        val income = list.filter { it.type == RecType.INCOME }.sumOf { it.amount }
+                        val expense = list.filter { it.type == RecType.EXPENSE }.sumOf { it.amount }
+                        Row(
+                            Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(dayTitle(date), fontSize = 12.sp, color = C.Ink2)
+                            Spacer(Modifier.weight(1f))
+                            if (income > 0) Text("收 ${money(income, symbol = false)}", fontSize = 11.sp, color = C.Ink3)
+                            if (income > 0 && expense > 0) Spacer(Modifier.width(8.dp))
+                            if (expense > 0) Text("支 ${money(expense, symbol = false)}", fontSize = 11.sp, color = C.Ink3)
+                        }
+                    }
+                    items(list, key = { it.id }) { record ->
+                        RecordRow(
+                            record = record,
+                            onEdit = { onEdit(record.id) },
+                            onDelete = { pendingDelete = record }
+                        )
+                    }
+                }
+                item { Spacer(Modifier.height(24.dp)) }
+            }
+        }
+    }
+
+    if (pickMonth) {
+        MonthPickerDialog(
+            current = ym,
+            onDismiss = { pickMonth = false },
+            onPick = { ym = it; pickMonth = false }
+        )
+    }
+
+    pendingDelete?.let { rec ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("这笔记录") },
+            text = { Text("${rec.categoryName}  ${money(rec.amount)}  ${timeText(rec.occurredAt)}") },
+            confirmButton = {
+                TextButton(onClick = { repo.deleteRecord(rec.id); pendingDelete = null }) {
+                    Text("删除", color = C.Danger)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) { Text("关闭", color = C.Ink2) }
+            }
+        )
+    }
+}
+
+private fun Modifier.offsetY(dp: Int): Modifier = this.then(Modifier.offset(y = dp.dp))
+
+private fun Modifier.statusBarTop(): Modifier =
+    this.then(Modifier.statusBarsPadding())
+
+@Composable
+private fun QuickEntries(
+    modifier: Modifier,
+    onBill: () -> Unit,
+    onBudget: () -> Unit,
+    onAssets: () -> Unit,
+    onCalendar: () -> Unit,
+    onMore: () -> Unit
+) {
+    Row(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White)
+            .padding(vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly
+    ) {
+        QuickItem("账单", Icons.Outlined.ReceiptLong, onBill)
+        QuickItem("预算", Icons.Outlined.PieChart, onBudget)
+        QuickItem("资产", Icons.Outlined.AccountBalanceWallet, onAssets)
+        QuickItem("日历", Icons.Outlined.CalendarMonth, onCalendar)
+        QuickItem("更多", Icons.Outlined.MoreHoriz, onMore)
+    }
+}
+
+@Composable
+private fun QuickItem(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
+    Column(
+        Modifier.clip(RoundedCornerShape(12.dp)).clickable { onClick() }.padding(horizontal = 6.dp, vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            Modifier.size(34.dp).clip(CircleShape).background(C.BrandSoft),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, label, Modifier.size(18.dp), tint = Color(0xFF7A5B00))
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(label, fontSize = 11.sp, color = C.Ink2)
+    }
+}
+
+@Composable
+private fun RecordRow(record: RecordItem, onEdit: () -> Unit, onDelete: () -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Column(Modifier.background(Color.White)) {
+        Row(
+            Modifier.fillMaxWidth().clickable { expanded = !expanded }
+                .padding(horizontal = 18.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            CategoryBadge(record.categoryIcon, size = 38)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    record.categoryName,
+                    fontSize = 15.sp,
+                    color = C.Ink,
+                    fontWeight = FontWeight.Normal
+                )
+                if (record.note.isNotBlank()) {
+                    Text(record.note, fontSize = 11.sp, color = C.Ink3, maxLines = 1)
+                }
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    if (record.type == RecType.INCOME) "+${money(record.amount, symbol = false)}"
+                    else "-${money(record.amount, symbol = false)}",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (record.type == RecType.INCOME) C.Income else C.Ink
+                )
+                Text(
+                    "${record.accountName} ${timeText(record.occurredAt)}",
+                    fontSize = 10.sp,
+                    color = C.Ink3
+                )
+            }
+        }
+        if (expanded) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 68.dp, end = 18.dp, bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                ActionChip("删除") { onDelete() }
+                ActionChip("编辑") { onEdit() }
+            }
+        }
+        Box(Modifier.fillMaxWidth().padding(start = 68.dp).height(1.dp).background(C.Line))
+    }
+}
+
+@Composable
+private fun ActionChip(text: String, onClick: () -> Unit) {
+    Box(
+        Modifier.clip(RoundedCornerShape(20.dp)).background(C.IconCircle).clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+    ) {
+        Text(text, fontSize = 12.sp, color = C.Ink2)
+    }
+}

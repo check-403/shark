@@ -1,0 +1,436 @@
+package com.sharkledger.app.ui.screens
+
+import android.app.DatePickerDialog
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.Backspace
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.sharkledger.app.data.Account
+import com.sharkledger.app.data.Category
+import com.sharkledger.app.data.RecType
+import com.sharkledger.app.ui.C
+import com.sharkledger.app.ui.CategoryBadge
+import com.sharkledger.app.ui.LocalRepo
+import com.sharkledger.app.ui.centsToInput
+import com.sharkledger.app.ui.fromLocal
+import com.sharkledger.app.ui.money
+import com.sharkledger.app.ui.parseAmountToCents
+import com.sharkledger.app.ui.rememberData
+import com.sharkledger.app.ui.toLocal
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+
+@Composable
+fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
+    val repo = LocalRepo.current
+    val context = LocalContext.current
+
+    val existing = remember(recordId) { if (recordId > 0) repo.recordById(recordId) else null }
+
+    var type by remember { mutableStateOf(existing?.type ?: RecType.EXPENSE) }
+    var selected by remember { mutableStateOf<Category?>(null) }
+    var stage by remember { mutableStateOf(Stage.PICK) }
+    var buffer by remember { mutableStateOf(existing?.let { centsToInput(it.amount) } ?: "0") }
+    var acc by remember { mutableStateOf<Long?>(null) }
+    var accOp by remember { mutableStateOf<String?>(null) }
+    var accumulator by remember { mutableStateOf<Long?>(null) }
+    var note by remember { mutableStateOf(existing?.note ?: "") }
+    var noteEdit by remember { mutableStateOf(false) }
+    var showDate by remember { mutableStateOf(false) }
+    var date by remember {
+        mutableStateOf(existing?.let { toLocal(it.occurredAt).toLocalDate() } ?: LocalDate.now())
+    }
+    var time by remember {
+        mutableStateOf(existing?.let { toLocal(it.occurredAt).toLocalTime() } ?: LocalTime.now())
+    }
+
+    val cats = rememberData(type, initial = emptyList<Category>()) { repo.categories(type) }
+    val accounts = rememberData(initial = emptyList<Account>()) { repo.accounts() }
+    val account = accounts.firstOrNull { it.id == acc } ?: accounts.firstOrNull()
+    val bookId = rememberData(initial = 0L) { repo.defaultBookId() }
+
+    LaunchedEffect(cats) {
+        if (selected == null && existing != null) {
+            selected = cats.firstOrNull { it.id == existing.categoryId }
+        }
+    }
+
+    fun result(): Long {
+        val cur = parseAmountToCents(buffer)
+        val base = accumulator
+        val o = accOp
+        return if (base != null && o != null) if (o == "+") base + cur else (base - cur).coerceAtLeast(0) else cur
+    }
+
+    fun press(key: String) {
+        when (key) {
+            "DEL" -> buffer = if (buffer.length <= 1) "0" else buffer.dropLast(1)
+            "." -> if (!buffer.contains(".")) buffer = if (buffer == "0") "0." else "$buffer."
+            "+", "-" -> {
+                accumulator = result()
+                accOp = key
+                buffer = "0"
+            }
+            "DATE" -> showDate = true
+            else -> {
+                if (buffer == "0") buffer = key
+                else if (buffer.length < 9) {
+                    val dot = buffer.indexOf(".")
+                    if (dot < 0 || buffer.length - dot <= 2) buffer += key
+                }
+            }
+        }
+    }
+
+    fun commit() {
+        val cents = result()
+        if (cents <= 0) { onDone(); return }
+        val at = fromLocal(LocalDateTime.of(date, time))
+        if (existing != null) {
+            repo.updateRecord(
+                id = existing.id,
+                type = type,
+                amount = cents,
+                categoryId = selected?.id ?: existing.categoryId,
+                accountId = account?.id ?: existing.accountId,
+                note = note,
+                labels = existing.labels,
+                occurredAt = at,
+                excluded = existing.excluded
+            )
+        } else {
+            repo.addRecord(
+                bookId = bookId,
+                type = type,
+                amount = cents,
+                categoryId = selected?.id ?: 0,
+                accountId = account?.id ?: 0,
+                note = note,
+                labels = "",
+                occurredAt = at
+            )
+        }
+        onDone()
+    }
+
+    BackHandler {
+        when {
+            stage == Stage.INPUT -> stage = Stage.PICK
+            else -> onDone()
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(Color.White)) {
+
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Spacer(Modifier.width(12.dp))
+                TypeTab("支出", type == RecType.EXPENSE) { type = RecType.EXPENSE }
+                Spacer(Modifier.width(26.dp))
+                TypeTab("收入", type == RecType.INCOME) { type = RecType.INCOME }
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "取消",
+                    fontSize = 14.sp,
+                    color = C.Ink2,
+                    modifier = Modifier.clickable { onDone() }.padding(horizontal = 14.dp, vertical = 12.dp)
+                )
+            }
+
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(4),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 10.dp, bottom = 40.dp)
+            ) {
+                items(cats, key = { it.id }) { cat ->
+                    Column(
+                        Modifier.padding(vertical = 9.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                selected = cat
+                                stage = Stage.INPUT
+                            }.padding(vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        CategoryBadge(cat.icon, size = 50, selected = selected?.id == cat.id)
+                        Spacer(Modifier.height(7.dp))
+                        Text(
+                            cat.name,
+                            fontSize = 12.sp,
+                            color = if (selected?.id == cat.id) C.Ink else C.Ink2,
+                            fontWeight = if (selected?.id == cat.id) FontWeight.Medium else FontWeight.Normal
+                        )
+                    }
+                }
+            }
+        }
+
+        if (stage == Stage.INPUT) {
+            Box(
+                Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.34f))
+                    .clickable { stage = Stage.PICK }
+            )
+            Column(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                    .background(Color.White)
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CategoryBadge(selected?.icon ?: "other", size = 30, selected = true)
+                        Spacer(Modifier.width(8.dp))
+                        Text(selected?.name ?: "", fontSize = 15.sp, color = C.Ink)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    if (accumulator != null && accOp != null) {
+                        Text(
+                            "${money(accumulator!!, symbol = false)} $accOp",
+                            fontSize = 13.sp,
+                            color = C.Ink3,
+                            modifier = Modifier.padding(end = 6.dp)
+                        )
+                    }
+                    Text(
+                        money(parseAmountToCents(buffer), symbol = false),
+                        fontSize = 32.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = C.Ink
+                    )
+                }
+
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AccountChip(account, accounts) { picked -> acc = picked.id }
+                    Spacer(Modifier.width(12.dp))
+                    Box(Modifier.weight(1f).clickable { noteEdit = true }) {
+                        if (note.isBlank()) {
+                            Text("备注：点击填写", fontSize = 13.sp, color = C.Ink3)
+                        } else {
+                            Text(note, fontSize = 13.sp, color = C.Ink, maxLines = 1)
+                        }
+                    }
+                }
+
+                Box(Modifier.fillMaxWidth().height(1.dp).background(C.Line))
+
+                Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
+                    Row(Modifier.fillMaxWidth()) {
+                        NumKey("7", Modifier.weight(1f)) { press("7") }
+                        NumKey("8", Modifier.weight(1f)) { press("8") }
+                        NumKey("9", Modifier.weight(1f)) { press("9") }
+                        DateKey(date = date, time = time) { showDate = true }
+                    }
+                    Row(Modifier.fillMaxWidth()) {
+                        NumKey("4", Modifier.weight(1f)) { press("4") }
+                        NumKey("5", Modifier.weight(1f)) { press("5") }
+                        NumKey("6", Modifier.weight(1f)) { press("6") }
+                        OpKey("+", Modifier.weight(1f)) { press("+") }
+                    }
+                    Row(Modifier.fillMaxWidth()) {
+                        NumKey("1", Modifier.weight(1f)) { press("1") }
+                        NumKey("2", Modifier.weight(1f)) { press("2") }
+                        NumKey("3", Modifier.weight(1f)) { press("3") }
+                        OpKey("−", Modifier.weight(1f)) { press("-") }
+                    }
+                    Row(Modifier.fillMaxWidth()) {
+                        NumKey(".", Modifier.weight(1f)) { press(".") }
+                        NumKey("0", Modifier.weight(1f)) { press("0") }
+                        Box(
+                            Modifier.weight(1f).height(56.dp).clickable { press("DEL") },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Outlined.Backspace, "删除", Modifier.size(20.dp), tint = C.Ink)
+                        }
+                        Box(
+                            Modifier.weight(1f).height(56.dp).background(C.Brand).clickable { commit() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("完成", fontSize = 17.sp, fontWeight = FontWeight.Medium, color = C.Ink)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (noteEdit) {
+        var temp by remember(note) { mutableStateOf(note) }
+        AlertDialog(
+            onDismissRequest = { noteEdit = false },
+            title = { Text("备注") },
+            text = {
+                OutlinedTextField(
+                    value = temp,
+                    onValueChange = { if (it.length <= 60) temp = it },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
+                    textStyle = TextStyle(fontSize = 14.sp)
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { note = temp.trim(); noteEdit = false }) { Text("确定", color = C.Ink) }
+            },
+            dismissButton = { TextButton(onClick = { noteEdit = false }) { Text("取消", color = C.Ink2) } }
+        )
+    }
+
+    if (showDate) {
+        DatePickerDialog(
+            context,
+            { _, y, m, d ->
+                date = LocalDate.of(y, m + 1, d)
+                showDate = false
+            },
+            date.year, date.monthValue - 1, date.dayOfMonth
+        ).apply {
+            setOnCancelListener { showDate = false }
+        }.show()
+    }
+}
+
+private enum class Stage { PICK, INPUT }
+
+@Composable
+private fun TypeTab(text: String, active: Boolean, onClick: () -> Unit) {
+    Column(Modifier.clickable { onClick() }.padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text,
+            fontSize = 16.sp,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (active) C.Ink else C.Ink3
+        )
+        Spacer(Modifier.height(5.dp))
+        Box(
+            Modifier.width(if (active) 22.dp else 16.dp).height(3.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(if (active) C.Ink else Color.Transparent)
+        )
+    }
+}
+
+@Composable
+private fun AccountChip(account: Account?, accounts: List<Account>, onPick: (Account) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Row(
+        Modifier.clip(RoundedCornerShape(20.dp)).background(C.IconCircle).clickable { open = true }
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(account?.name ?: "账户", fontSize = 12.sp, color = C.Ink2)
+        Icon(Icons.Outlined.ArrowDropDown, null, Modifier.size(14.dp), tint = C.Ink2)
+    }
+    if (open) {
+        AlertDialog(
+            onDismissRequest = { open = false },
+            title = { Text("选择账户") },
+            text = {
+                Column {
+                    accounts.forEach { a ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { onPick(a); open = false }
+                                .padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(a.name, fontSize = 14.sp, color = if (a.id == account?.id) C.Ink else C.Ink2)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { open = false }) { Text("关闭", color = C.Ink2) } }
+        )
+    }
+}
+
+@Composable
+private fun NumKey(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(
+        modifier.height(56.dp).clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, fontSize = 22.sp, color = C.Ink)
+    }
+}
+
+@Composable
+private fun OpKey(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(
+        modifier.height(56.dp).clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, fontSize = 20.sp, color = C.Ink2)
+    }
+}
+
+@Composable
+private fun DateKey(date: LocalDate, time: LocalTime, onClick: () -> Unit) {
+    Row(
+        Modifier.width(96.dp).height(56.dp).clickable { onClick() },
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Outlined.CalendarMonth, null, Modifier.size(15.dp), tint = C.Ink2)
+        Spacer(Modifier.width(4.dp))
+        Text(dateLabel(date), fontSize = 12.sp, color = C.Ink)
+    }
+}
+
+private fun dateLabel(d: LocalDate): String {
+    val today = LocalDate.now()
+    return when (d) {
+        today -> "今天"
+        today.minusDays(1) -> "昨天"
+        else -> "${d.monthValue}/${d.dayOfMonth}"
+    }
+}

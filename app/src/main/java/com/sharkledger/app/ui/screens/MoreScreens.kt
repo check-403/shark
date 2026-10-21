@@ -1,0 +1,426 @@
+package com.sharkledger.app.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.sharkledger.app.data.AutoRecord
+import com.sharkledger.app.data.Category
+import com.sharkledger.app.data.RecType
+import com.sharkledger.app.data.RecordItem
+import com.sharkledger.app.ui.BarRow
+import com.sharkledger.app.ui.C
+import com.sharkledger.app.ui.CHART_COLORS
+import com.sharkledger.app.ui.CategoryBadge
+import com.sharkledger.app.ui.LocalRepo
+import com.sharkledger.app.ui.Segmented
+import com.sharkledger.app.ui.SubPageBar
+import com.sharkledger.app.ui.dayTitle
+import com.sharkledger.app.ui.money
+import com.sharkledger.app.ui.monthRange
+import com.sharkledger.app.ui.rememberData
+import com.sharkledger.app.ui.timeText
+import com.sharkledger.app.ui.toLocal
+import com.sharkledger.app.ui.yearRange
+import java.time.LocalDate
+import java.time.YearMonth
+
+/* ---------------- 搜索 ---------------- */
+
+@Composable
+fun SearchScreen(onBack: () -> Unit) {
+    val repo = LocalRepo.current
+    var keyword by remember { mutableStateOf("") }
+    var type by remember { mutableStateOf<Int?>(null) }
+
+    val bookId = rememberData(initial = 0L) { repo.defaultBookId() }
+    val results = rememberData(bookId, keyword, type, initial = emptyList<RecordItem>()) {
+        if (keyword.isBlank() && type == null) emptyList()
+        else repo.search(bookId, keyword, type, null, null, null)
+    }
+    val total = results.filter { it.type == RecType.EXPENSE }.sumOf { it.amount }
+
+    Column(Modifier.fillMaxSize().background(C.Bg)) {
+        Column(Modifier.fillMaxWidth().background(Color.White).statusBarsPadding()) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    Modifier.size(40.dp).clip(CircleShape).clickable { onBack() },
+                    contentAlignment = Alignment.Center
+                ) { Icon(Icons.Outlined.ArrowBack, "返回", Modifier.size(21.dp), tint = C.Ink) }
+                Row(
+                    Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(19.dp))
+                        .background(C.IconCircle).padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Outlined.Search, null, Modifier.size(17.dp), tint = C.Ink3)
+                    Spacer(Modifier.width(8.dp))
+                    Box(Modifier.weight(1f)) {
+                        if (keyword.isEmpty()) {
+                            Text("搜索备注、分类", fontSize = 13.sp, color = C.Ink3)
+                        }
+                        BasicTextField(
+                            value = keyword,
+                            onValueChange = { keyword = it },
+                            singleLine = true,
+                            textStyle = TextStyle(fontSize = 13.sp, color = C.Ink),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text)
+                        )
+                    }
+                    if (keyword.isNotEmpty()) {
+                        Icon(
+                            Icons.Outlined.Close, "清除", Modifier.size(16.dp)
+                                .clickable { keyword = "" }, tint = C.Ink3
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+            }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                Segmented(
+                    listOf("全部", "支出", "收入"),
+                    when (type) { null -> 0; RecType.EXPENSE -> 1; else -> 2 },
+                    { type = when (it) { 1 -> RecType.EXPENSE; 2 -> RecType.INCOME; else -> null } }
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+
+        if (results.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().padding(18.dp, 10.dp)) {
+                Text("共 ${results.size} 条", fontSize = 11.sp, color = C.Ink3)
+                Spacer(Modifier.weight(1f))
+                Text("支出合计 ${money(total)}", fontSize = 11.sp, color = C.Ink3)
+            }
+        }
+
+        if (results.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    if (keyword.isBlank() && type == null) "输入关键词开始搜索" else "没有匹配的记录",
+                    fontSize = 12.sp, color = C.Ink3
+                )
+            }
+        } else {
+            LazyColumn(Modifier.fillMaxSize()) {
+                items(results, key = { it.id }) { r ->
+                    Row(
+                        Modifier.fillMaxWidth().background(Color.White)
+                            .padding(horizontal = 18.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CategoryBadge(r.categoryIcon, size = 36)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(r.categoryName, fontSize = 14.sp, color = C.Ink)
+                            Text(
+                                "${dayTitle(toLocal(r.occurredAt).toLocalDate())} ${timeText(r.occurredAt)}" +
+                                    if (r.note.isNotBlank()) " · ${r.note}" else "",
+                                fontSize = 11.sp, color = C.Ink3, maxLines = 1
+                            )
+                        }
+                        Text(
+                            (if (r.type == RecType.INCOME) "+" else "-") + money(r.amount, symbol = false),
+                            fontSize = 15.sp,
+                            color = if (r.type == RecType.INCOME) C.Income else C.Ink
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* ---------------- 年度账单 ---------------- */
+
+@Composable
+fun YearBillScreen(onBack: () -> Unit) {
+    val repo = LocalRepo.current
+    var year by remember { mutableStateOf(LocalDate.now().year) }
+    val bookId = rememberData(initial = 0L) { repo.defaultBookId() }
+    val (from, to) = remember(year) { yearRange(year) }
+    val records = rememberData(bookId, from, to, initial = emptyList<RecordItem>()) {
+        repo.recordsBetween(bookId, from, to)
+    }
+    val income = records.filter { it.type == RecType.INCOME }.sumOf { it.amount }
+    val expense = records.filter { it.type == RecType.EXPENSE }.sumOf { it.amount }
+    val monthly = remember(records) {
+        val inc = LongArray(12)
+        val exp = LongArray(12)
+        records.forEach {
+            val m = toLocal(it.occurredAt).monthValue - 1
+            if (it.type == RecType.INCOME) inc[m] += it.amount else exp[m] += it.amount
+        }
+        inc to exp
+    }
+    val maxV = maxOf(monthly.first.maxOrNull() ?: 0L, monthly.second.maxOrNull() ?: 1L, 1L)
+
+    Column(Modifier.fillMaxSize().background(C.Bg)) {
+        SubPageBar("$year 年度账单", onBack)
+        Column(Modifier.fillMaxSize().padding(12.dp)) {
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(C.Brand).padding(18.dp)
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+                    Column {
+                        Text("年收入", fontSize = 11.sp, color = Color(0xB3000000))
+                        Text(money(income), fontSize = 20.sp, fontWeight = FontWeight.Medium, color = C.Ink)
+                    }
+                    Column {
+                        Text("年支出", fontSize = 11.sp, color = Color(0xB3000000))
+                        Text(money(expense), fontSize = 20.sp, fontWeight = FontWeight.Medium, color = C.Ink)
+                    }
+                    Column {
+                        Text("结余", fontSize = 11.sp, color = Color(0xB3000000))
+                        Text(money(income - expense), fontSize = 20.sp, fontWeight = FontWeight.Medium, color = C.Ink)
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White).padding(16.dp)) {
+                Text("月度趋势", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = C.Ink)
+                Spacer(Modifier.height(16.dp))
+                Row(Modifier.fillMaxWidth().height(140.dp), verticalAlignment = Alignment.Bottom) {
+                    for (m in 0 until 12) {
+                        Column(
+                            Modifier.weight(1f),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Bottom
+                        ) {
+                            Row(
+                                Modifier.height(110.dp),
+                                verticalAlignment = Alignment.Bottom,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                if (monthly.second[m] > 0) {
+                                    Box(
+                                        Modifier.width(5.dp)
+                                            .height((monthly.second[m].toFloat() / maxV * 100).dp)
+                                            .clip(RoundedCornerShape(2.dp)).background(C.Brand)
+                                    )
+                                }
+                                if (monthly.first[m] > 0) {
+                                    Box(
+                                        Modifier.width(5.dp)
+                                            .height((monthly.first[m].toFloat() / maxV * 100).dp)
+                                            .clip(RoundedCornerShape(2.dp)).background(C.Income)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text("${m + 1}", fontSize = 9.sp, color = C.Ink3)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Column(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(16.dp)).background(Color.White).padding(16.dp)) {
+                Text("年度支出排行", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = C.Ink)
+                Spacer(Modifier.height(8.dp))
+                val totals = remember(records) {
+                    records.filter { it.type == RecType.EXPENSE }
+                        .groupBy { it.categoryName to it.categoryIcon }
+                        .map { (k, v) -> Triple(k.first, k.second, v.sumOf { it.amount }) }
+                        .sortedByDescending { it.third }
+                }
+                LazyColumn {
+                    items(totals.take(20).size) { i ->
+                        val t = totals[i]
+                        BarRow(
+                            label = t.first,
+                            ratio = if (expense <= 0) 0f else t.third.toFloat() / expense.toFloat(),
+                            color = CHART_COLORS[i % CHART_COLORS.size],
+                            trailing = money(t.third),
+                            icon = t.second
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* ---------------- 自动记账 ---------------- */
+
+@Composable
+fun AutoRecordScreen(onBack: () -> Unit) {
+    val repo = LocalRepo.current
+    val rules = rememberData(initial = emptyList<AutoRecord>()) { repo.autoRecords() }
+    val cats = rememberData(RecType.EXPENSE, initial = emptyList<Category>()) { repo.categories(RecType.EXPENSE) }
+    var adding by remember { mutableStateOf(false) }
+
+    Column(Modifier.fillMaxSize().background(C.Bg)) {
+        SubPageBar("自动记账", onBack) {
+            Box(
+                Modifier.size(40.dp).clip(CircleShape).clickable { adding = true },
+                contentAlignment = Alignment.Center
+            ) { Icon(Icons.Outlined.Add, "新增", Modifier.size(21.dp), tint = C.Ink) }
+        }
+        Column(Modifier.fillMaxSize().padding(12.dp)) {
+            if (rules.isEmpty()) {
+                Box(Modifier.fillMaxWidth().padding(vertical = 30.dp), contentAlignment = Alignment.Center) {
+                    Text("设置周期规则，到期自动生成一笔记账", fontSize = 12.sp, color = C.Ink3)
+                }
+            }
+            LazyColumn(Modifier.weight(1f)) {
+                items(rules, key = { it.id }) { rule ->
+                    val cat = cats.firstOrNull { it.id == rule.categoryId }
+                    Row(
+                        Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(14.dp))
+                            .background(Color.White).padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CategoryBadge(cat?.icon ?: "other", size = 34)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "${cat?.name ?: "分类"} ${money(rule.amount)}",
+                                fontSize = 14.sp, color = C.Ink
+                            )
+                            Text(
+                                "${cycleText(rule.cycle)} · 下次 ${dateText(rule.nextAt)}" +
+                                    if (rule.note.isNotBlank()) " · ${rule.note}" else "",
+                                fontSize = 11.sp, color = C.Ink3
+                            )
+                        }
+                        Switch(
+                            checked = rule.enabled,
+                            onCheckedChange = { repo.setAutoEnabled(rule.id, it) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (adding) {
+        AutoAddDialog(cats) { amount, catId, cycle, note ->
+            repo.addAuto(
+                bookId = repo.defaultBookId(), type = RecType.EXPENSE, amount = amount,
+                categoryId = catId, accountId = repo.accounts().firstOrNull()?.id ?: 0,
+                note = note, cycle = cycle, dayOfMonth = LocalDate.now().dayOfMonth
+            )
+            adding = false
+        }
+    }
+}
+
+private fun cycleText(cycle: Int): String = when (cycle) {
+    0 -> "每天"
+    1 -> "每周"
+    2 -> "每月"
+    else -> "每年"
+}
+
+private fun dateText(ms: Long): String {
+    val d = toLocal(ms).toLocalDate()
+    return "${d.monthValue}月${d.dayOfMonth}日"
+}
+
+@Composable
+private fun AutoAddDialog(cats: List<Category>, onDone: (Long, Long, Int, String) -> Unit) {
+    var amount by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+    var cycle by remember { mutableStateOf(2) }
+    var catIndex by remember { mutableStateOf(0) }
+
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { onDone(0, 0, 0, "") },
+        title = { Text("新增自动记账") },
+        text = {
+            Column {
+                androidx.compose.material3.OutlinedTextField(
+                    value = amount,
+                    onValueChange = { v -> if (v.isEmpty() || v.matches(Regex("^\\d{0,9}(\\.\\d{0,2})?$"))) amount = v },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    placeholder = { Text("金额", fontSize = 13.sp) }
+                )
+                Spacer(Modifier.height(10.dp))
+                androidx.compose.material3.OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    singleLine = true,
+                    placeholder = { Text("备注", fontSize = 13.sp) }
+                )
+                Spacer(Modifier.height(12.dp))
+                Text("周期", fontSize = 11.sp, color = C.Ink3)
+                Spacer(Modifier.height(6.dp))
+                Segmented(listOf("每天", "每周", "每月", "每年"), cycle, { cycle = it })
+                Spacer(Modifier.height(12.dp))
+                Text("分类", fontSize = 11.sp, color = C.Ink3)
+                Spacer(Modifier.height(6.dp))
+                Box(Modifier.height(110.dp)) {
+                    androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                        columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(5)
+                    ) {
+                        items(cats.size) { index ->
+                            val cat = cats[index]
+                            Column(
+                                Modifier.padding(4.dp).clip(RoundedCornerShape(10.dp))
+                                    .background(if (index == catIndex) C.BrandSoft else Color.Transparent)
+                                    .clickable { catIndex = index }.padding(4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                CategoryBadge(cat.icon, size = 28)
+                                Text(cat.name, fontSize = 9.sp, color = C.Ink2)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = {
+                val cents = ((amount.toDoubleOrNull() ?: 0.0) * 100).toLong()
+                if (cents > 0 && cats.isNotEmpty()) onDone(cents, cats[catIndex].id, cycle, note.trim())
+                else onDone(0, 0, 0, "")
+            }) { Text("保存", color = C.Ink) }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = { onDone(0, 0, 0, "") }) {
+                Text("取消", color = C.Ink2)
+            }
+        }
+    )
+}
