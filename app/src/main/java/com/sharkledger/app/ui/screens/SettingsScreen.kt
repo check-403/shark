@@ -47,7 +47,7 @@ import com.sharkledger.app.ui.monthRange
 import java.time.YearMonth
 
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
+fun SettingsScreen(onBack: () -> Unit, onOpenSecurity: () -> Unit) {
     val repo = LocalRepo.current
     val context = LocalContext.current
     var message by remember { mutableStateOf<String?>(null) }
@@ -90,6 +90,12 @@ fun SettingsScreen(onBack: () -> Unit) {
         SubPageBar("设置", onBack)
         Column(Modifier.fillSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
 
+            GroupTitle("安全")
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White)) {
+                SettingRow("安全锁（手势 / 指纹）") { onOpenSecurity() }
+            }
+
+            Spacer(Modifier.height(16.dp))
             GroupTitle("数据")
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White)) {
                 SettingRow("导出本月账单（Excel）") { exportExcel() }

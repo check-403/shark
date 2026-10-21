@@ -1,9 +1,10 @@
 package com.sharkledger.app
 
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +32,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,12 +42,15 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.sharkledger.app.data.Security
 import com.sharkledger.app.ui.C
 import com.sharkledger.app.ui.LocalRepo
 import com.sharkledger.app.ui.SharkTheme
@@ -58,23 +64,81 @@ import com.sharkledger.app.ui.screens.CategoriesScreen
 import com.sharkledger.app.ui.screens.ChartScreen
 import com.sharkledger.app.ui.screens.DiscoverScreen
 import com.sharkledger.app.ui.screens.LabelsScreen
+import com.sharkledger.app.ui.screens.LockOverlay
 import com.sharkledger.app.ui.screens.MeScreen
 import com.sharkledger.app.ui.screens.RecordsScreen
 import com.sharkledger.app.ui.screens.SearchScreen
+import com.sharkledger.app.ui.screens.SecurityScreen
 import com.sharkledger.app.ui.screens.SettingsScreen
 import com.sharkledger.app.ui.screens.YearBillScreen
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
+
+    private var lockEnabled by mutableStateOf(false)
+    private var unlocked by mutableStateOf(true)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val repo = (application as SharkApp).repo
+        lockEnabled = Security.isEnabled(this)
+        unlocked = !lockEnabled
         setContent {
             SharkTheme {
                 CompositionLocalProvider(LocalRepo provides repo) {
-                    AppRoot()
+                    Box(Modifier.fillMaxSize()) {
+                        AppRoot()
+                        if (lockEnabled && !unlocked) {
+                            LaunchedEffect(Unit) { promptBiometric() }
+                            LockOverlay(
+                                biometricEnabled = Security.isBiometric(this@MainActivity),
+                                onUnlocked = { unlocked = true },
+                                onRequestBiometric = { promptBiometric() }
+                            )
+                        }
+                    }
                 }
             }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val enabled = Security.isEnabled(this)
+        lockEnabled = enabled
+        if (!enabled) unlocked = true
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (Security.isEnabled(this)) unlocked = false
+    }
+
+    private fun promptBiometric() {
+        if (!Security.isBiometric(this)) return
+        val manager = BiometricManager.from(this)
+        if (manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) !=
+            BiometricManager.BIOMETRIC_SUCCESS
+        ) return
+
+        val prompt = BiometricPrompt(
+            this,
+            ContextCompat.getMainExecutor(this),
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    unlocked = true
+                }
+            }
+        )
+        runCatching {
+            prompt.authenticate(
+                BiometricPrompt.PromptInfo.Builder()
+                    .setTitle("解锁鲨鱼账本")
+                    .setSubtitle("使用已录入的指纹")
+                    .setNegativeButtonText("改用手势")
+                    .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK)
+                    .build()
+            )
         }
     }
 }
@@ -154,7 +218,13 @@ fun AppRoot() {
                 composable("categories") { CategoriesScreen(onBack = { nav.popBackStack() }) }
                 composable("accounts") { AccountsScreen(onBack = { nav.popBackStack() }) }
                 composable("labels") { LabelsScreen(onBack = { nav.popBackStack() }) }
-                composable("settings") { SettingsScreen(onBack = { nav.popBackStack() }) }
+                composable("settings") {
+                    SettingsScreen(
+                        onBack = { nav.popBackStack() },
+                        onOpenSecurity = { nav.navigate("security") }
+                    )
+                }
+                composable("security") { SecurityScreen(onBack = { nav.popBackStack() }) }
                 composable("auto") { AutoRecordScreen(onBack = { nav.popBackStack() }) }
                 composable("yearbill") { YearBillScreen(onBack = { nav.popBackStack() }) }
             }
