@@ -22,11 +22,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,6 +39,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sharkledger.app.data.AutoBackup
 import com.sharkledger.app.data.Backup
 import com.sharkledger.app.data.Downloads
 import com.sharkledger.app.data.Xlsx
@@ -44,13 +48,19 @@ import com.sharkledger.app.ui.HLine
 import com.sharkledger.app.ui.LocalRepo
 import com.sharkledger.app.ui.SubPageBar
 import com.sharkledger.app.ui.monthRange
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.YearMonth
 
 @Composable
 fun SettingsScreen(onBack: () -> Unit, onOpenSecurity: () -> Unit) {
     val repo = LocalRepo.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var message by remember { mutableStateOf<String?>(null) }
+    var autoEnabled by remember { mutableStateOf(AutoBackup.isEnabled(context)) }
+    var lastText by remember { mutableStateOf(AutoBackup.lastAtText(context)) }
 
     fun exportExcel() {
         runCatching {
@@ -98,6 +108,37 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSecurity: () -> Unit) {
             Spacer(Modifier.height(16.dp))
             GroupTitle("数据")
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White)) {
+                Row(
+                    Modifier.fillMaxWidth().padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("自动备份", fontSize = 14.sp, color = C.Ink)
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            "上次 $lastText · 保留最近 ${AutoBackup.KEEP} 份",
+                            fontSize = 11.sp,
+                            color = C.Ink3
+                        )
+                    }
+                    Switch(
+                        checked = autoEnabled,
+                        onCheckedChange = {
+                            AutoBackup.setEnabled(context, it)
+                            autoEnabled = it
+                        },
+                        colors = SwitchDefaults.colors(checkedTrackColor = C.Brand)
+                    )
+                }
+                HLine()
+                SettingRow("立即备份一次") {
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) { AutoBackup.maybeRun(context, repo, force = true) }
+                        lastText = AutoBackup.lastAtText(context)
+                        message = if (ok) "已备份到「下载」" else "备份失败"
+                    }
+                }
+                HLine()
                 SettingRow("导出本月账单（Excel）") { exportExcel() }
                 HLine()
                 SettingRow("备份全部数据（JSON）") { doBackup() }

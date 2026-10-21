@@ -496,6 +496,11 @@ class Repo(context: Context) {
             arrayOf(bookId.toString())
         ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
 
+    fun maxUpdatedAt(): Long =
+        writable().rawQuery("SELECT IFNULL(MAX(updated_at),0) FROM record", null).use {
+            if (it.moveToFirst()) it.getLong(0) else 0L
+        }
+
     // ---------------- 自动记账 ----------------
 
     fun autoRecords(): List<AutoRecord> {

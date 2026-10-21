@@ -50,6 +50,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import kotlinx.coroutines.launch
+import com.sharkledger.app.data.AutoBackup
 import com.sharkledger.app.data.Security
 import com.sharkledger.app.ui.C
 import com.sharkledger.app.ui.LocalRepo
@@ -112,6 +114,8 @@ class MainActivity : FragmentActivity() {
     override fun onStop() {
         super.onStop()
         if (Security.isEnabled(this)) unlocked = false
+        val app = application as SharkApp
+        app.scope.launch { AutoBackup.maybeRun(applicationContext, app.repo) }
     }
 
     private fun promptBiometric() {

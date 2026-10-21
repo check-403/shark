@@ -1,0 +1,106 @@
+package com.sharkledger.app.data
+
+import android.content.ContentUris
+import android.content.Context
+import android.os.Build
+import android.provider.MediaStore
+import java.io.File
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+
+/**
+ * 自动备份：数据指纹变化后，离开应用即写一份 JSON 到系统「下载」，只保留最近 [KEEP] 份。
+ * 指纹 = 记录条数 + 最后修改时间，因此同一份数据不会重复备份。
+ */
+object AutoBackup {
+
+    private const val PREF = "autobackup"
+    private const val KEY_ENABLED = "enabled"
+    private const val KEY_LAST_AT = "last_at"
+    private const val KEY_LAST_FP = "last_fp"
+
+    const val KEEP = 7
+    private const val PREFIX = "sharkledger-auto-"
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+
+    fun isEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_ENABLED, true)
+
+    fun setEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_ENABLED, enabled).apply()
+    }
+
+    fun lastAt(context: Context): Long = prefs(context).getLong(KEY_LAST_AT, 0L)
+
+    /** 轻量指纹：记录条数 + 最后修改时间，用来判断数据是否变过。 */
+    fun fingerprint(repo: Repo): String =
+        "${repo.recordCount(repo.defaultBookId())}:${repo.maxUpdatedAt()}"
+
+    /** 返回 true 表示本次确实写了文件。force 用于「立即备份」。 */
+    fun maybeRun(context: Context, repo: Repo, force: Boolean = false): Boolean {
+        if (!force && !isEnabled(context)) return false
+        val now = System.currentTimeMillis()
+        val fp = fingerprint(repo)
+        if (!force && fp == prefs(context).getString(KEY_LAST_FP, null)) return false
+        val json = runCatching { Backup.export(repo) }.getOrNull() ?: return false
+        val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
+        val name = "$PREFIX$stamp.json"
+        val saved = Downloads.save(context, name, "application/json", json.toByteArray()) ?: return false
+        prefs(context).edit().putLong(KEY_LAST_AT, now).putString(KEY_LAST_FP, fp).apply()
+        prune(context, KEEP)
+        return saved.isNotEmpty()
+    }
+
+    private fun prune(context: Context, keep: Int) {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+                val projection = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME)
+                val rows = mutableListOf<Long>()
+                context.contentResolver.query(
+                    collection,
+                    projection,
+                    "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?",
+                    arrayOf("$PREFIX%"),
+                    "${MediaStore.MediaColumns.DISPLAY_NAME} DESC"
+                )?.use { c ->
+                    while (c.moveToNext()) rows += c.getLong(0)
+                }
+                rows.drop(keep).forEach { id ->
+                    context.contentResolver.delete(ContentUris.withAppendedId(collection, id), null, null)
+                }
+            } else {
+                val dir = context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS) ?: return
+                dir.listFiles { f -> f.name.startsWith(PREFIX) }
+                    ?.sortedByDescending { it.name }
+                    ?.drop(keep)
+                    ?.forEach { it.delete() }
+            }
+        }
+    }
+
+    /** 删除全部自动备份（用于彻底清理）。 */
+    fun clearAll(context: Context) {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                context.contentResolver.delete(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?",
+                    arrayOf("$PREFIX%")
+                )
+            } else {
+                val dir = context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS) ?: return
+                dir.listFiles { f: File -> f.name.startsWith(PREFIX) }?.forEach { it.delete() }
+            }
+            prefs(context).edit().remove(KEY_LAST_AT).remove(KEY_LAST_FP).apply()
+        }
+    }
+
+    fun lastAtText(context: Context): String {
+        val at = lastAt(context)
+        if (at <= 0L) return "尚未备份"
+        val dt = LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(at), java.time.ZoneId.systemDefault())
+        return dt.format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
+    }
+}
