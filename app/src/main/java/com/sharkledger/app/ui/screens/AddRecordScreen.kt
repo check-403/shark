@@ -4,6 +4,8 @@ import android.app.DatePickerDialog
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -55,6 +57,7 @@ import com.sharkledger.app.data.Account
 import com.sharkledger.app.data.Category
 import com.sharkledger.app.data.LabelItem
 import com.sharkledger.app.data.RecType
+import com.sharkledger.app.data.RecordTemplate
 import com.sharkledger.app.ui.C
 import com.sharkledger.app.ui.CategoryBadge
 import com.sharkledger.app.ui.LocalRepo
@@ -99,6 +102,7 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
     }
 
     val cats = rememberData(type, initial = emptyList<Category>()) { repo.categories(type) }
+    val templates = rememberData(type, initial = emptyList<RecordTemplate>()) { repo.templates(type) }
     val allLabels = rememberData(initial = emptyList<LabelItem>()) { repo.labels() }
     val accounts = rememberData(initial = emptyList<Account>()) { repo.accounts() }
     val account = accounts.firstOrNull { it.id == acc } ?: accounts.firstOrNull()
@@ -194,6 +198,36 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
                     color = C.Ink2,
                     modifier = Modifier.clickable { onDone() }.padding(horizontal = 14.dp, vertical = 12.dp)
                 )
+            }
+
+            if (templates.isNotEmpty()) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    templates.forEach { t ->
+                        Row(
+                            Modifier.clip(RoundedCornerShape(16.dp)).background(C.BrandSoft)
+                                .clickable {
+                                    selected = cats.firstOrNull { it.id == t.categoryId }
+                                    buffer = centsToInput(t.amount)
+                                    acc = t.accountId.takeIf { it > 0 }
+                                    note = t.note
+                                    stage = Stage.INPUT
+                                }
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(t.name, fontSize = 12.sp, color = C.BrandInk)
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                money(t.amount, symbol = false),
+                                fontSize = 11.sp, color = C.Ink3
+                            )
+                        }
+                    }
+                }
             }
 
             LazyVerticalGrid(

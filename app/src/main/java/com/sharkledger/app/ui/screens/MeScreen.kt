@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Class
 import androidx.compose.material.icons.outlined.Description
@@ -53,7 +54,8 @@ fun MeScreen(
     onOpenSettings: () -> Unit,
     onOpenBudget: () -> Unit,
     onOpenAuto: () -> Unit,
-    onOpenYearBill: () -> Unit
+    onOpenYearBill: () -> Unit,
+    onOpenTemplates: () -> Unit
 ) {
     val repo = LocalRepo.current
     val bookId = rememberData(initial = 0L) { repo.defaultBookId() }
@@ -110,6 +112,8 @@ fun MeScreen(
                 ListRow("预算管理", Icons.Outlined.PieChart, onOpenBudget)
                 HLine()
                 ListRow("自动记账", Icons.Outlined.Sync, onOpenAuto)
+                HLine()
+                ListRow("记账模板", Icons.Outlined.Bolt, onOpenTemplates)
                 HLine()
                 ListRow("年度账单", Icons.Outlined.Description, onOpenYearBill)
             }

@@ -81,6 +81,7 @@ fun RecordsScreen(
     var ym by remember { mutableStateOf(YearMonth.now()) }
     var pickMonth by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<RecordItem?>(null) }
+    var pendingTemplate by remember { mutableStateOf<RecordItem?>(null) }
 
     val bookId = rememberData(initial = 0L) { repo.defaultBookId() }
     val bookName = rememberData(initial = "") { repo.books().firstOrNull { it.id == repo.defaultBookId() }?.name ?: "" }
@@ -220,7 +221,8 @@ fun RecordsScreen(
                             record = record,
                             labelMap = labelMap,
                             onEdit = { onEdit(record.id) },
-                            onDelete = { pendingDelete = record }
+                            onDelete = { pendingDelete = record },
+                            onSaveTemplate = { pendingTemplate = record }
                         )
                     }
                 }
@@ -251,6 +253,25 @@ fun RecordsScreen(
                 TextButton(onClick = { pendingDelete = null }) { Text("关闭", color = C.Ink2) }
             }
         )
+    }
+
+    pendingTemplate?.let { rec ->
+        TextInputDialog(
+            "存为模板",
+            rec.categoryName,
+            "模板名称"
+        ) { name ->
+            repo.addTemplate(
+                name = name.ifBlank { rec.categoryName },
+                type = rec.type,
+                categoryId = rec.categoryId,
+                accountId = rec.accountId,
+                amount = rec.amount,
+                note = rec.note,
+                bookId = rec.bookId
+            )
+            pendingTemplate = null
+        }
     }
 }
 
@@ -344,7 +365,8 @@ private fun RecordRow(
     record: RecordItem,
     labelMap: Map<Long, String>,
     onEdit: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onSaveTemplate: () -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
     val tags = remember(record.labels, labelMap) {
@@ -407,6 +429,7 @@ private fun RecordRow(
             ) {
                 ActionChip("删除") { onDelete() }
                 ActionChip("编辑") { onEdit() }
+                ActionChip("存为模板") { onSaveTemplate() }
             }
         }
         Box(Modifier.fillMaxWidth().padding(start = 68.dp).height(1.dp).background(C.Line))

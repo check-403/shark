@@ -48,6 +48,7 @@ import com.sharkledger.app.data.Book
 import com.sharkledger.app.data.Category
 import com.sharkledger.app.data.LabelItem
 import com.sharkledger.app.data.RecType
+import com.sharkledger.app.data.RecordTemplate
 import com.sharkledger.app.ui.C
 import com.sharkledger.app.ui.CategoryBadge
 import com.sharkledger.app.ui.HLine
@@ -131,6 +132,54 @@ fun BooksScreen(onBack: () -> Unit) {
         TextInputDialog("重命名账本", b.name, "账本名称") { name ->
             if (name.isNotBlank()) repo.renameBook(b.id, name)
             editing = null
+        }
+    }
+}
+
+/* ---------------- 记账模板 ---------------- */
+
+@Composable
+fun TemplatesScreen(onBack: () -> Unit) {
+    val repo = LocalRepo.current
+    val templates = rememberData(initial = emptyList<RecordTemplate>()) { repo.templates() }
+
+    Column(Modifier.fillMaxSize().background(C.Bg)) {
+        SimpleBar("记账模板", onBack)
+        if (templates.isEmpty()) {
+            Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+                Text(
+                    "还没有模板。\n在明细里展开一笔记录，选「存为模板」，以后记同样的账一键带出。",
+                    fontSize = 12.sp,
+                    color = C.Ink3
+                )
+            }
+        } else {
+            LazyColumn(Modifier.fillMaxSize().padding(12.dp)) {
+                items(templates, key = { it.id }) { t ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                            .clip(RoundedCornerShape(14.dp)).background(Color.White).padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CategoryBadge(t.categoryIcon, size = 34)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(t.name, fontSize = 14.sp, color = C.Ink)
+                            Text(
+                                "${t.categoryName} · ${if (t.type == RecType.EXPENSE) "支出" else "收入"}",
+                                fontSize = 11.sp,
+                                color = C.Ink3
+                            )
+                        }
+                        Text(money(t.amount), fontSize = 14.sp, color = C.Ink)
+                        Spacer(Modifier.width(14.dp))
+                        Icon(
+                            Icons.Outlined.Delete, "删除", Modifier.size(18.dp)
+                                .clickable { repo.deleteTemplate(t.id) }, tint = C.Ink3
+                        )
+                    }
+                }
+            }
         }
     }
 }

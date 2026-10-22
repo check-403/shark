@@ -11,7 +11,7 @@ class Db(context: Context) : SQLiteOpenHelper(context.applicationContext, NAME, 
 
     companion object {
         const val NAME = "sharkledger.db"
-        const val VERSION = 2
+        const val VERSION = 3
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -109,7 +109,26 @@ class Db(context: Context) : SQLiteOpenHelper(context.applicationContext, NAME, 
             )
             """.trimIndent()
         )
+        createTemplateTable(db)
         seed(db)
+    }
+
+    private fun createTemplateTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS template(
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              book_id INTEGER NOT NULL DEFAULT 0,
+              name TEXT NOT NULL,
+              type INTEGER NOT NULL DEFAULT 0,
+              category_id INTEGER NOT NULL DEFAULT 0,
+              account_id INTEGER NOT NULL DEFAULT 0,
+              amount INTEGER NOT NULL DEFAULT 0,
+              note TEXT NOT NULL DEFAULT '',
+              sort INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
     }
 
     private fun seed(db: SQLiteDatabase) {
@@ -157,6 +176,7 @@ class Db(context: Context) : SQLiteOpenHelper(context.applicationContext, NAME, 
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) seedLabels(db)
+        if (oldVersion < 3) createTemplateTable(db)
     }
 }
 
@@ -225,6 +245,43 @@ class Repo(context: Context) {
             while (c.moveToNext()) map[c.getLong(0)] = c.getString(1)
         }
         return map
+    }
+
+    fun templates(type: Int? = null): List<RecordTemplate> {
+        val list = mutableListOf<RecordTemplate>()
+        val where = if (type == null) "" else " WHERE t.type=$type"
+        writable().rawQuery(
+            """SELECT t.id,t.name,t.type,t.category_id,IFNULL(c.name,'未分类'),IFNULL(c.icon,'other'),
+                      t.account_id,t.amount,t.note
+               FROM template t LEFT JOIN category c ON c.id=t.category_id$where
+               ORDER BY t.sort, t.id""",
+            null
+        ).use { c ->
+            while (c.moveToNext()) list += RecordTemplate(
+                c.getLong(0), c.getString(1), c.getInt(2), c.getLong(3),
+                c.getString(4), c.getString(5), c.getLong(6), c.getLong(7), c.getString(8) ?: ""
+            )
+        }
+        return list
+    }
+
+    fun addTemplate(
+        name: String, type: Int, categoryId: Long, accountId: Long, amount: Long, note: String, bookId: Long
+    ) {
+        val maxSort = writable().rawQuery("SELECT IFNULL(MAX(sort),0) FROM template", null).use {
+            if (it.moveToFirst()) it.getInt(0) else 0
+        }
+        writable().insert("template", null, ContentValues().apply {
+            put("book_id", bookId); put("name", name); put("type", type)
+            put("category_id", categoryId); put("account_id", accountId)
+            put("amount", amount); put("note", note); put("sort", maxSort + 1)
+        })
+        bump()
+    }
+
+    fun deleteTemplate(id: Long) {
+        writable().delete("template", "id=?", arrayOf(id.toString()))
+        bump()
     }
 
     // ---------------- 流水 ----------------
