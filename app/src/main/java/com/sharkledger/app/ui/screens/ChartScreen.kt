@@ -20,35 +20,47 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.HourglassEmpty
+import androidx.compose.material.icons.outlined.IosShare
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sharkledger.app.data.CategoryTotal
 import com.sharkledger.app.data.RecType
 import com.sharkledger.app.data.RecordItem
+import com.sharkledger.app.data.ShareImage
 import com.sharkledger.app.ui.BarRow
 import com.sharkledger.app.ui.C
 import com.sharkledger.app.ui.CHART_COLORS
 import com.sharkledger.app.ui.DonutChart
 import com.sharkledger.app.ui.LineChart
 import com.sharkledger.app.ui.LocalRepo
+import com.sharkledger.app.ui.ReportCard
 import com.sharkledger.app.ui.Segmented
 import com.sharkledger.app.ui.money
+import com.sharkledger.app.ui.monthRange
 import com.sharkledger.app.ui.rememberData
 import com.sharkledger.app.ui.toLocal
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.YearMonth
+import java.time.format.DateTimeFormatter
 
 @Composable
 fun ChartScreen(onBack: () -> Unit, onOpenCategory: (Long) -> Unit) {
@@ -86,6 +98,36 @@ fun ChartScreen(onBack: () -> Unit, onOpenCategory: (Long) -> Unit) {
     val totals = rememberData(bookId, fromMs, toMs, type, dim, initial = emptyList<CategoryTotal>()) {
         if (dim == 0) repo.categoryTotals(bookId, fromMs, toMs, type)
         else repo.labelTotals(bookId, fromMs, toMs, type)
+    }
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var sharing by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+
+    fun shareMonthly() {
+        if (sharing) return
+        sharing = true
+        scope.launch {
+            val ymNow = YearMonth.now()
+            val uri = withContext(Dispatchers.IO) {
+                runCatching {
+                    val (from, to) = monthRange(ymNow)
+                    val monthSummary = repo.summary(bookId, from, to)
+                    val cats = repo.categoryTotals(bookId, from, to, RecType.EXPENSE)
+                    val monthRecords = repo.recordsBetween(bookId, from, to)
+                    val days = monthRecords.map { toLocal(it.occurredAt).toLocalDate() }.distinct().size
+                    val maxSingle = monthRecords.filter { it.type == RecType.EXPENSE }
+                        .maxOfOrNull { it.amount } ?: 0L
+                    val bmp = ReportCard.render(ymNow, monthSummary, cats, days, monthRecords.size, maxSingle)
+                    val stamp = LocalDateTime.now()
+                        .format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
+                    ShareImage.save(context, "sharkledger-report-$stamp.png", bmp)
+                }.getOrNull()
+            }
+            sharing = false
+            if (uri == null) message = "生成卡片失败，请重试" else ShareImage.share(context, uri)
+        }
     }
 
     val values = remember(records, type, range) {
@@ -134,7 +176,18 @@ fun ChartScreen(onBack: () -> Unit, onOpenCategory: (Long) -> Unit) {
                     Icon(Icons.Outlined.ArrowDropDown, null, Modifier.size(20.dp), tint = C.Ink)
                 }
                 Spacer(Modifier.weight(1f))
-                Spacer(Modifier.width(40.dp))
+                Box(
+                    Modifier.size(40.dp).clip(RoundedCornerShape(20.dp))
+                        .clickable(enabled = !sharing) { shareMonthly() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        if (sharing) Icons.Outlined.HourglassEmpty else Icons.Outlined.IosShare,
+                        "分享月报",
+                        Modifier.size(20.dp),
+                        tint = C.Ink
+                    )
+                }
             }
 
             Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -246,6 +299,19 @@ fun ChartScreen(onBack: () -> Unit, onOpenCategory: (Long) -> Unit) {
 
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    message?.let { msg ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { message = null },
+            title = { Text("提示") },
+            text = { Text(msg, fontSize = 13.sp, color = C.Ink2) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { message = null }) {
+                    Text("好", color = C.Ink)
+                }
+            }
+        )
     }
 
     if (pickType) {
