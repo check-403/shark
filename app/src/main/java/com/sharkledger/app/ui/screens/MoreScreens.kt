@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -22,15 +23,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,12 +80,21 @@ fun SearchScreen(onBack: () -> Unit) {
     var keyword by remember { mutableStateOf("") }
     var type by remember { mutableStateOf<Int?>(null) }
     var labelFilter by remember { mutableStateOf<Long?>(null) }
+    var catFilter by remember { mutableStateOf<Long?>(null) }
+    var catPicker by remember { mutableStateOf(false) }
 
     val bookId = rememberData(initial = 0L) { repo.defaultBookId() }
     val allLabels = rememberData(initial = emptyList<LabelItem>()) { repo.labels() }
-    val results = rememberData(bookId, keyword, type, labelFilter, initial = emptyList<RecordItem>()) {
-        if (keyword.isBlank() && type == null && labelFilter == null) emptyList()
-        else repo.search(bookId, keyword, type, null, null, null, labelFilter)
+    val cats = rememberData(type, initial = emptyList<Category>()) { repo.categories(type) }
+    val catName = cats.firstOrNull { it.id == catFilter }?.name
+
+    LaunchedEffect(cats) {
+        if (catFilter != null && cats.none { it.id == catFilter }) catFilter = null
+    }
+
+    val results = rememberData(bookId, keyword, type, labelFilter, catFilter, initial = emptyList<RecordItem>()) {
+        if (keyword.isBlank() && type == null && labelFilter == null && catFilter == null) emptyList()
+        else repo.search(bookId, keyword, type, catFilter, null, null, labelFilter)
     }
     val total = results.filter { it.type == RecType.EXPENSE }.sumOf { it.amount }
 
@@ -121,12 +136,36 @@ fun SearchScreen(onBack: () -> Unit) {
                 }
                 Spacer(Modifier.width(8.dp))
             }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-                Segmented(
-                    listOf("全部", "支出", "收入"),
-                    when (type) { null -> 0; RecType.EXPENSE -> 1; else -> 2 },
-                    { type = when (it) { 1 -> RecType.EXPENSE; 2 -> RecType.INCOME; else -> null } }
-                )
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.weight(1f)) {
+                    Segmented(
+                        listOf("全部", "支出", "收入"),
+                        when (type) { null -> 0; RecType.EXPENSE -> 1; else -> 2 },
+                        { type = when (it) { 1 -> RecType.EXPENSE; 2 -> RecType.INCOME; else -> null } }
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Row(
+                    Modifier.height(34.dp).clip(RoundedCornerShape(17.dp))
+                        .background(if (catFilter != null) C.Brand else C.IconCircle)
+                        .clickable { catPicker = true }
+                        .padding(start = 12.dp, end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        catName ?: "分类",
+                        fontSize = 12.sp,
+                        color = if (catFilter != null) C.Ink else C.Ink2,
+                        maxLines = 1
+                    )
+                    Icon(
+                        Icons.Outlined.ArrowDropDown, null, Modifier.size(15.dp),
+                        tint = if (catFilter != null) C.Ink else C.Ink2
+                    )
+                }
             }
             if (allLabels.isNotEmpty()) {
                 Spacer(Modifier.height(6.dp))
@@ -146,6 +185,48 @@ fun SearchScreen(onBack: () -> Unit) {
             Spacer(Modifier.height(8.dp))
         }
 
+        if (catPicker) {
+            AlertDialog(
+                onDismissRequest = { catPicker = false },
+                title = { Text("按分类筛选") },
+                text = {
+                    Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
+                        Row(
+                            Modifier.fillMaxWidth().clickable { catFilter = null; catPicker = false }
+                                .padding(vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "全部分类",
+                                fontSize = 14.sp,
+                                color = if (catFilter == null) C.Ink else C.Ink2,
+                                fontWeight = if (catFilter == null) FontWeight.Medium else FontWeight.Normal
+                            )
+                        }
+                        cats.forEach { c ->
+                            Row(
+                                Modifier.fillMaxWidth().clickable { catFilter = c.id; catPicker = false }
+                                    .padding(vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CategoryBadge(c.icon, size = 26)
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    c.name,
+                                    fontSize = 14.sp,
+                                    color = if (catFilter == c.id) C.Ink else C.Ink2,
+                                    fontWeight = if (catFilter == c.id) FontWeight.Medium else FontWeight.Normal
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { catPicker = false }) { Text("关闭", color = C.Ink2) }
+                }
+            )
+        }
+
         if (results.isNotEmpty()) {
             Row(Modifier.fillMaxWidth().padding(18.dp, 10.dp)) {
                 Text("共 ${results.size} 条", fontSize = 11.sp, color = C.Ink3)
@@ -157,7 +238,8 @@ fun SearchScreen(onBack: () -> Unit) {
         if (results.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
-                    if (keyword.isBlank() && type == null && labelFilter == null) "输入关键词或选标签开始搜索"
+                    if (keyword.isBlank() && type == null && labelFilter == null && catFilter == null)
+                        "输入关键词、选分类或标签开始搜索"
                     else "没有匹配的记录",
                     fontSize = 12.sp, color = C.Ink3
                 )
@@ -170,10 +252,16 @@ fun SearchScreen(onBack: () -> Unit) {
                             .padding(horizontal = 18.dp, vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        CategoryBadge(r.categoryIcon, size = 36)
+                        CategoryBadge(
+                            if (r.type == RecType.TRANSFER) "transfer" else r.categoryIcon,
+                            size = 36
+                        )
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(r.categoryName, fontSize = 14.sp, color = C.Ink)
+                            Text(
+                                if (r.type == RecType.TRANSFER) "转账" else r.categoryName,
+                                fontSize = 14.sp, color = C.Ink
+                            )
                             Text(
                                 "${dayTitle(toLocal(r.occurredAt).toLocalDate())} ${timeText(r.occurredAt)}" +
                                     if (r.note.isNotBlank()) " · ${r.note}" else "",
@@ -181,9 +269,17 @@ fun SearchScreen(onBack: () -> Unit) {
                             )
                         }
                         Text(
-                            (if (r.type == RecType.INCOME) "+" else "-") + money(r.amount, symbol = false),
+                            when (r.type) {
+                                RecType.INCOME -> "+${money(r.amount, symbol = false)}"
+                                RecType.TRANSFER -> money(r.amount, symbol = false)
+                                else -> "-${money(r.amount, symbol = false)}"
+                            },
                             fontSize = 15.sp,
-                            color = if (r.type == RecType.INCOME) C.Income else C.Ink
+                            color = when (r.type) {
+                                RecType.INCOME -> C.Income
+                                RecType.TRANSFER -> C.Ink2
+                                else -> C.Ink
+                            }
                         )
                     }
                 }
