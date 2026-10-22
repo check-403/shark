@@ -268,7 +268,8 @@ fun RecordsScreen(
                 accountId = rec.accountId,
                 amount = rec.amount,
                 note = rec.note,
-                bookId = rec.bookId
+                bookId = rec.bookId,
+                labels = rec.labels
             )
             pendingTemplate = null
         }

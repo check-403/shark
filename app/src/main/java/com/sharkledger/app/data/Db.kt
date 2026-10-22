@@ -11,7 +11,7 @@ class Db(context: Context) : SQLiteOpenHelper(context.applicationContext, NAME, 
 
     companion object {
         const val NAME = "sharkledger.db"
-        const val VERSION = 3
+        const val VERSION = 4
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -125,7 +125,11 @@ class Db(context: Context) : SQLiteOpenHelper(context.applicationContext, NAME, 
               account_id INTEGER NOT NULL DEFAULT 0,
               amount INTEGER NOT NULL DEFAULT 0,
               note TEXT NOT NULL DEFAULT '',
-              sort INTEGER NOT NULL DEFAULT 0
+              sort INTEGER NOT NULL DEFAULT 0,
+              labels TEXT NOT NULL DEFAULT '',
+              use_count INTEGER NOT NULL DEFAULT 0,
+              used_at INTEGER NOT NULL DEFAULT 0,
+              created_at INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent()
         )
@@ -177,6 +181,23 @@ class Db(context: Context) : SQLiteOpenHelper(context.applicationContext, NAME, 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) seedLabels(db)
         if (oldVersion < 3) createTemplateTable(db)
+        if (oldVersion < 4) {
+            // v2 直接升到 v4 时，createTemplateTable 已按新结构建表，这里只补缺失列
+            createTemplateTable(db)
+            addColumnIfMissing(db, "template", "labels", "TEXT NOT NULL DEFAULT ''")
+            addColumnIfMissing(db, "template", "use_count", "INTEGER NOT NULL DEFAULT 0")
+            addColumnIfMissing(db, "template", "used_at", "INTEGER NOT NULL DEFAULT 0")
+            addColumnIfMissing(db, "template", "created_at", "INTEGER NOT NULL DEFAULT 0")
+        }
+    }
+
+    private fun addColumnIfMissing(db: SQLiteDatabase, table: String, column: String, ddl: String) {
+        val exists = db.rawQuery("PRAGMA table_info($table)", null).use { c ->
+            var found = false
+            while (c.moveToNext()) if (c.getString(1) == column) found = true
+            found
+        }
+        if (!exists) db.execSQL("ALTER TABLE $table ADD COLUMN $column $ddl")
     }
 }
 
@@ -247,34 +268,85 @@ class Repo(context: Context) {
         return map
     }
 
-    fun templates(type: Int? = null): List<RecordTemplate> {
-        val list = mutableListOf<RecordTemplate>()
-        val where = if (type == null) "" else " WHERE t.type=$type"
-        writable().rawQuery(
+    /** 按当前账本取模板，最近使用过的排在前面；没用过的按创建顺序。 */
+    fun templates(bookId: Long, type: Int? = null): List<RecordTemplate> {
+        val sb = StringBuilder(
             """SELECT t.id,t.name,t.type,t.category_id,IFNULL(c.name,'未分类'),IFNULL(c.icon,'other'),
-                      t.account_id,t.amount,t.note
-               FROM template t LEFT JOIN category c ON c.id=t.category_id$where
-               ORDER BY t.sort, t.id""",
-            null
-        ).use { c ->
+                      t.account_id,t.amount,t.note,IFNULL(t.labels,''),t.use_count,t.used_at,t.created_at
+               FROM template t LEFT JOIN category c ON c.id=t.category_id
+               WHERE t.book_id=?"""
+        )
+        val args = mutableListOf(bookId.toString())
+        if (type != null) { sb.append(" AND t.type=?"); args += type.toString() }
+        sb.append(" ORDER BY t.used_at DESC, t.sort, t.id")
+        val list = mutableListOf<RecordTemplate>()
+        writable().rawQuery(sb.toString(), args.toTypedArray()).use { c ->
             while (c.moveToNext()) list += RecordTemplate(
                 c.getLong(0), c.getString(1), c.getInt(2), c.getLong(3),
-                c.getString(4), c.getString(5), c.getLong(6), c.getLong(7), c.getString(8) ?: ""
+                c.getString(4), c.getString(5), c.getLong(6), c.getLong(7), c.getString(8) ?: "",
+                c.getString(9) ?: "", c.getInt(10), c.getLong(11), c.getLong(12)
             )
         }
         return list
     }
 
+    /** 超过 [days] 天没用过的模板（从未用过的按创建时间算），用于清理提示。 */
+    fun staleTemplates(bookId: Long, days: Int): List<RecordTemplate> {
+        val cutoff = System.currentTimeMillis() - days * 24L * 60 * 60 * 1000
+        val list = mutableListOf<RecordTemplate>()
+        writable().rawQuery(
+            """SELECT t.id,t.name,t.type,t.category_id,IFNULL(c.name,'未分类'),IFNULL(c.icon,'other'),
+                      t.account_id,t.amount,t.note,IFNULL(t.labels,''),t.use_count,t.used_at,t.created_at
+               FROM template t LEFT JOIN category c ON c.id=t.category_id
+               WHERE t.book_id=? AND (CASE WHEN t.used_at>0 THEN t.used_at ELSE t.created_at END) < CAST(? AS INTEGER)
+               ORDER BY t.used_at, t.created_at""",
+            // rawQuery 只接受字符串参数；CASE 表达式没有类型亲和性，
+            // 不 CAST 会退化成文本比较，导致所有行都被判为过期
+            arrayOf(bookId.toString(), cutoff.toString())
+        ).use { c ->
+            while (c.moveToNext()) list += RecordTemplate(
+                c.getLong(0), c.getString(1), c.getInt(2), c.getLong(3),
+                c.getString(4), c.getString(5), c.getLong(6), c.getLong(7), c.getString(8) ?: "",
+                c.getString(9) ?: "", c.getInt(10), c.getLong(11), c.getLong(12)
+            )
+        }
+        return list
+    }
+
+    fun touchTemplate(id: Long) {
+        writable().execSQL(
+            "UPDATE template SET use_count=use_count+1, used_at=? WHERE id=?",
+            arrayOf<Any>(System.currentTimeMillis(), id)
+        )
+        bump()
+    }
+
+    fun deleteTemplates(ids: List<Long>) {
+        if (ids.isEmpty()) return
+        val w = writable()
+        w.beginTransaction()
+        try {
+            ids.forEach { w.delete("template", "id=?", arrayOf(it.toString())) }
+            w.setTransactionSuccessful()
+        } finally {
+            w.endTransaction()
+        }
+        bump()
+    }
+
     fun addTemplate(
-        name: String, type: Int, categoryId: Long, accountId: Long, amount: Long, note: String, bookId: Long
+        name: String, type: Int, categoryId: Long, accountId: Long,
+        amount: Long, note: String, bookId: Long, labels: String
     ) {
         val maxSort = writable().rawQuery("SELECT IFNULL(MAX(sort),0) FROM template", null).use {
             if (it.moveToFirst()) it.getInt(0) else 0
         }
+        val now = System.currentTimeMillis()
         writable().insert("template", null, ContentValues().apply {
             put("book_id", bookId); put("name", name); put("type", type)
             put("category_id", categoryId); put("account_id", accountId)
             put("amount", amount); put("note", note); put("sort", maxSort + 1)
+            put("labels", labels); put("use_count", 0); put("used_at", 0); put("created_at", now)
         })
         bump()
     }

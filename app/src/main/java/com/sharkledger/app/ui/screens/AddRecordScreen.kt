@@ -94,6 +94,7 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
         mutableStateOf(existing?.labels?.let { parseIdList(it).toSet() } ?: emptySet())
     }
     var showDate by remember { mutableStateOf(false) }
+    var templateMsg by remember { mutableStateOf<String?>(null) }
     var date by remember {
         mutableStateOf(existing?.let { toLocal(it.occurredAt).toLocalDate() } ?: LocalDate.now())
     }
@@ -101,12 +102,14 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
         mutableStateOf(existing?.let { toLocal(it.occurredAt).toLocalTime() } ?: LocalTime.now())
     }
 
+    val bookId = rememberData(initial = 0L) { repo.defaultBookId() }
     val cats = rememberData(type, initial = emptyList<Category>()) { repo.categories(type) }
-    val templates = rememberData(type, initial = emptyList<RecordTemplate>()) { repo.templates(type) }
+    val templates = rememberData(bookId, type, initial = emptyList<RecordTemplate>()) {
+        if (existing != null) emptyList() else repo.templates(bookId, type)
+    }
     val allLabels = rememberData(initial = emptyList<LabelItem>()) { repo.labels() }
     val accounts = rememberData(initial = emptyList<Account>()) { repo.accounts() }
     val account = accounts.firstOrNull { it.id == acc } ?: accounts.firstOrNull()
-    val bookId = rememberData(initial = 0L) { repo.defaultBookId() }
 
     LaunchedEffect(cats) {
         if (selected == null && existing != null) {
@@ -210,11 +213,18 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
                         Row(
                             Modifier.clip(RoundedCornerShape(16.dp)).background(C.BrandSoft)
                                 .clickable {
-                                    selected = cats.firstOrNull { it.id == t.categoryId }
-                                    buffer = centsToInput(t.amount)
-                                    acc = t.accountId.takeIf { it > 0 }
-                                    note = t.note
-                                    stage = Stage.INPUT
+                                    val cat = cats.firstOrNull { it.id == t.categoryId }
+                                    if (cat == null) {
+                                        templateMsg = "「${t.name}」的分类已不存在，请重新选一个分类"
+                                    } else {
+                                        selected = cat
+                                        buffer = centsToInput(t.amount)
+                                        acc = t.accountId.takeIf { it > 0 }
+                                        note = t.note
+                                        selectedLabels = parseIdList(t.labels).toSet()
+                                        repo.touchTemplate(t.id)
+                                        stage = Stage.INPUT
+                                    }
                                 }
                                 .padding(horizontal = 12.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -374,6 +384,17 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
                 TextButton(onClick = { note = temp.trim(); noteEdit = false }) { Text("确定", color = C.Ink) }
             },
             dismissButton = { TextButton(onClick = { noteEdit = false }) { Text("取消", color = C.Ink2) } }
+        )
+    }
+
+    templateMsg?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { templateMsg = null },
+            title = { Text("模板不可用") },
+            text = { Text(msg, fontSize = 13.sp) },
+            confirmButton = {
+                TextButton(onClick = { templateMsg = null }) { Text("好", color = C.Ink) }
+            }
         )
     }
 

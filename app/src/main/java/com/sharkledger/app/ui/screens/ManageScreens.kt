@@ -141,10 +141,23 @@ fun BooksScreen(onBack: () -> Unit) {
 @Composable
 fun TemplatesScreen(onBack: () -> Unit) {
     val repo = LocalRepo.current
-    val templates = rememberData(initial = emptyList<RecordTemplate>()) { repo.templates() }
+    val bookId = rememberData(initial = 0L) { repo.defaultBookId() }
+    val templates = rememberData(bookId, initial = emptyList<RecordTemplate>()) { repo.templates(bookId) }
+    var cleanup by remember { mutableStateOf<List<RecordTemplate>?>(null) }
+    var hint by remember { mutableStateOf<String?>(null) }
 
     Column(Modifier.fillMaxSize().background(C.Bg)) {
-        SimpleBar("记账模板", onBack)
+        SimpleBar("记账模板", onBack) {
+            if (templates.isNotEmpty()) {
+                Box(
+                    Modifier.height(40.dp).clip(RoundedCornerShape(20.dp)).clickable {
+                        val stale = repo.staleTemplates(bookId, 90)
+                        if (stale.isEmpty()) hint = "没有 90 天未使用的模板" else cleanup = stale
+                    }.padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) { Text("清理", fontSize = 13.sp, color = C.Ink) }
+            }
+        }
         if (templates.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
                 Text(
@@ -166,7 +179,7 @@ fun TemplatesScreen(onBack: () -> Unit) {
                         Column(Modifier.weight(1f)) {
                             Text(t.name, fontSize = 14.sp, color = C.Ink)
                             Text(
-                                "${t.categoryName} · ${if (t.type == RecType.EXPENSE) "支出" else "收入"}",
+                                "${t.categoryName} · 用了 ${t.useCount} 次 · ${agoText(t.usedAt, t.createdAt)}",
                                 fontSize = 11.sp,
                                 color = C.Ink3
                             )
@@ -181,6 +194,53 @@ fun TemplatesScreen(onBack: () -> Unit) {
                 }
             }
         }
+    }
+
+    cleanup?.let { list ->
+        AlertDialog(
+            onDismissRequest = { cleanup = null },
+            title = { Text("清理 ${list.size} 个模板") },
+            text = {
+                Text(
+                    "以下模板超过 90 天没用过：\n\n" +
+                        list.take(8).joinToString("\n") { "· ${it.name}" } +
+                        if (list.size > 8) "\n… 还有 ${list.size - 8} 个" else "",
+                    fontSize = 12.sp,
+                    color = C.Ink2
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { repo.deleteTemplates(list.map { it.id }); cleanup = null }) {
+                    Text("删除", color = C.Danger)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { cleanup = null }) { Text("取消", color = C.Ink2) }
+            }
+        )
+    }
+
+    hint?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { hint = null },
+            title = { Text("清理") },
+            text = { Text(msg, fontSize = 13.sp, color = C.Ink2) },
+            confirmButton = { TextButton(onClick = { hint = null }) { Text("好", color = C.Ink) } }
+        )
+    }
+}
+
+private fun agoText(usedAt: Long, createdAt: Long): String {
+    val at = if (usedAt > 0) usedAt else createdAt
+    if (at <= 0) return "从未使用"
+    val date = java.time.Instant.ofEpochMilli(at)
+        .atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+    val days = java.time.temporal.ChronoUnit.DAYS.between(date, java.time.LocalDate.now())
+    return when {
+        usedAt <= 0 -> "从未使用"
+        days <= 0 -> "今天用过"
+        days == 1L -> "昨天用过"
+        else -> "${days} 天前用过"
     }
 }
 

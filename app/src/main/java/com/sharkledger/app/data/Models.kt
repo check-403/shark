@@ -88,7 +88,7 @@ data class BudgetOver(val name: String, val budget: Long, val spent: Long) {
     val over: Long get() = (spent - budget).coerceAtLeast(0L)
 }
 
-/** 记账模板：一键带出分类、金额、账户、备注。 */
+/** 记账模板：一键带出分类、金额、账户、备注、标签。 */
 data class RecordTemplate(
     val id: Long,
     val name: String,
@@ -98,7 +98,11 @@ data class RecordTemplate(
     val categoryIcon: String,
     val accountId: Long,
     val amount: Long,
-    val note: String
+    val note: String,
+    val labels: String = "",
+    val useCount: Int = 0,
+    val usedAt: Long = 0L,
+    val createdAt: Long = 0L
 )
 
 data class DayTotal(val day: Int, val income: Long, val expense: Long)
