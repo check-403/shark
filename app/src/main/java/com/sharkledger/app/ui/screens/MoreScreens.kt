@@ -2,6 +2,7 @@ package com.sharkledger.app.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -44,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sharkledger.app.data.AutoRecord
 import com.sharkledger.app.data.Category
+import com.sharkledger.app.data.LabelItem
 import com.sharkledger.app.data.RecType
 import com.sharkledger.app.data.RecordItem
 import com.sharkledger.app.ui.BarRow
@@ -70,11 +73,13 @@ fun SearchScreen(onBack: () -> Unit) {
     val repo = LocalRepo.current
     var keyword by remember { mutableStateOf("") }
     var type by remember { mutableStateOf<Int?>(null) }
+    var labelFilter by remember { mutableStateOf<Long?>(null) }
 
     val bookId = rememberData(initial = 0L) { repo.defaultBookId() }
-    val results = rememberData(bookId, keyword, type, initial = emptyList<RecordItem>()) {
-        if (keyword.isBlank() && type == null) emptyList()
-        else repo.search(bookId, keyword, type, null, null, null)
+    val allLabels = rememberData(initial = emptyList<LabelItem>()) { repo.labels() }
+    val results = rememberData(bookId, keyword, type, labelFilter, initial = emptyList<RecordItem>()) {
+        if (keyword.isBlank() && type == null && labelFilter == null) emptyList()
+        else repo.search(bookId, keyword, type, null, null, null, labelFilter)
     }
     val total = results.filter { it.type == RecType.EXPENSE }.sumOf { it.amount }
 
@@ -123,6 +128,21 @@ fun SearchScreen(onBack: () -> Unit) {
                     { type = when (it) { 1 -> RecType.EXPENSE; 2 -> RecType.INCOME; else -> null } }
                 )
             }
+            if (allLabels.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip("全部标签", labelFilter == null) { labelFilter = null }
+                    allLabels.forEach { l ->
+                        FilterChip("#${l.name}", labelFilter == l.id) {
+                            labelFilter = if (labelFilter == l.id) null else l.id
+                        }
+                    }
+                }
+            }
             Spacer(Modifier.height(8.dp))
         }
 
@@ -137,7 +157,8 @@ fun SearchScreen(onBack: () -> Unit) {
         if (results.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
-                    if (keyword.isBlank() && type == null) "输入关键词开始搜索" else "没有匹配的记录",
+                    if (keyword.isBlank() && type == null && labelFilter == null) "输入关键词或选标签开始搜索"
+                    else "没有匹配的记录",
                     fontSize = 12.sp, color = C.Ink3
                 )
             }
@@ -171,8 +192,19 @@ fun SearchScreen(onBack: () -> Unit) {
     }
 }
 
-/* ---------------- 年度账单 ---------------- */
+@Composable
+private fun FilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.clip(RoundedCornerShape(14.dp))
+            .background(if (selected) C.Brand else C.IconCircle)
+            .clickable { onClick() }
+            .padding(horizontal = 12.dp, vertical = 5.dp)
+    ) {
+        Text(label, fontSize = 12.sp, color = if (selected) C.Ink else C.Ink2)
+    }
+}
 
+/* ---------------- 年度账单 ---------------- */
 @Composable
 fun YearBillScreen(onBack: () -> Unit) {
     val repo = LocalRepo.current

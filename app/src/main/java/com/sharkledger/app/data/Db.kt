@@ -272,7 +272,15 @@ class Repo(context: Context) {
     fun recordById(id: Long): RecordItem? =
         mapRecords("$recordSelect WHERE r.id=?", arrayOf(id.toString())).firstOrNull()
 
-    fun search(bookId: Long, keyword: String, type: Int?, categoryId: Long?, from: Long?, to: Long?): List<RecordItem> {
+    fun search(
+        bookId: Long,
+        keyword: String,
+        type: Int?,
+        categoryId: Long?,
+        from: Long?,
+        to: Long?,
+        labelId: Long? = null
+    ): List<RecordItem> {
         val sb = StringBuilder("$recordSelect WHERE r.book_id=?")
         val args = mutableListOf(bookId.toString())
         if (keyword.isNotBlank()) {
@@ -283,8 +291,44 @@ class Repo(context: Context) {
         if (categoryId != null && categoryId > 0) { sb.append(" AND r.category_id=?"); args += categoryId.toString() }
         if (from != null) { sb.append(" AND r.occurred_at>=?"); args += from.toString() }
         if (to != null) { sb.append(" AND r.occurred_at<?"); args += to.toString() }
+        if (labelId != null) {
+            sb.append(" AND (',' || IFNULL(r.labels,'') || ',') LIKE ?")
+            args += "%,$labelId,%"
+        }
         sb.append(" ORDER BY r.occurred_at DESC, r.id DESC LIMIT 500")
         return mapRecords(sb.toString(), args.toTypedArray())
+    }
+
+    /**
+     * 标签维度汇总。labels 存的是逗号分隔 id，SQLite 无法拆分，
+     * 因此先用 WHERE 把范围压到当前区间，再按 labels 组合分组后聚合。
+     * 一笔记录可属于多个标签，金额会在各标签下各计一次；未打标签的归入「未标记」。
+     */
+    fun labelTotals(bookId: Long, from: Long, to: Long, type: Int): List<CategoryTotal> {
+        val nameById = labelMap()
+        val acc = HashMap<Long, Long>()
+        var untagged = 0L
+        writable().rawQuery(
+            """SELECT IFNULL(labels,''), SUM(amount) FROM record
+               WHERE book_id=? AND type=? AND occurred_at>=? AND occurred_at<? AND excluded=0
+               GROUP BY labels""",
+            arrayOf(bookId.toString(), type.toString(), from.toString(), to.toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                val raw = c.getString(0) ?: ""
+                val sum = c.getLong(1)
+                val ids = if (raw.isBlank()) emptyList()
+                else raw.split(',').mapNotNull { it.trim().toLongOrNull() }
+                if (ids.isEmpty()) untagged += sum
+                else ids.forEach { id -> acc[id] = (acc[id] ?: 0L) + sum }
+            }
+        }
+        val list = acc.entries
+            .mapNotNull { (id, total) -> nameById[id]?.let { CategoryTotal(id, it, "", total) } }
+            .sortedByDescending { it.total }
+            .toMutableList()
+        if (untagged > 0) list += CategoryTotal(-1L, "未标记", "", untagged)
+        return list
     }
 
     fun summary(bookId: Long, from: Long, to: Long): MonthSummary {

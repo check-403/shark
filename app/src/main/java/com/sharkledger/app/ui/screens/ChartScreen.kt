@@ -55,6 +55,7 @@ fun ChartScreen(onBack: () -> Unit, onOpenCategory: (Long) -> Unit) {
     val repo = LocalRepo.current
     var type by remember { mutableStateOf(RecType.EXPENSE) }
     var range by remember { mutableStateOf(1) }
+    var dim by remember { mutableStateOf(0) }
     var pickType by remember { mutableStateOf(false) }
 
     val bookId = rememberData(initial = 0L) { repo.defaultBookId() }
@@ -82,8 +83,9 @@ fun ChartScreen(onBack: () -> Unit, onOpenCategory: (Long) -> Unit) {
     val records = rememberData(bookId, fromMs, toMs, initial = emptyList<RecordItem>()) {
         repo.recordsBetween(bookId, fromMs, toMs)
     }
-    val totals = rememberData(bookId, fromMs, toMs, type, initial = emptyList<CategoryTotal>()) {
-        repo.categoryTotals(bookId, fromMs, toMs, type)
+    val totals = rememberData(bookId, fromMs, toMs, type, dim, initial = emptyList<CategoryTotal>()) {
+        if (dim == 0) repo.categoryTotals(bookId, fromMs, toMs, type)
+        else repo.labelTotals(bookId, fromMs, toMs, type)
     }
 
     val values = remember(records, type, range) {
@@ -170,7 +172,16 @@ fun ChartScreen(onBack: () -> Unit, onOpenCategory: (Long) -> Unit) {
 
             if (totals.isNotEmpty()) {
                 Column(Modifier.fillMaxWidth().background(Color.White).padding(18.dp)) {
-                    Text("分类占比", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = C.Ink)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (dim == 0) "分类占比" else "标签占比",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = C.Ink
+                        )
+                        Spacer(Modifier.weight(1f))
+                        DimToggle(dim) { dim = it }
+                    }
                     Spacer(Modifier.height(14.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         DonutChart(
@@ -201,7 +212,7 @@ fun ChartScreen(onBack: () -> Unit, onOpenCategory: (Long) -> Unit) {
 
                 Column(Modifier.fillMaxWidth().background(Color.White).padding(18.dp)) {
                     Text(
-                        "${if (type == RecType.EXPENSE) "支出" else "收入"}排行榜",
+                        "${if (type == RecType.EXPENSE) "支出" else "收入"}${if (dim == 0) "" else "标签"}排行榜",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = C.Ink
@@ -213,14 +224,14 @@ fun ChartScreen(onBack: () -> Unit, onOpenCategory: (Long) -> Unit) {
                             ratio = if (total <= 0) 0f else t.total.toFloat() / total.toFloat(),
                             color = CHART_COLORS[i % CHART_COLORS.size],
                             trailing = money(t.total),
-                            icon = t.icon
+                            icon = t.icon.ifBlank { null }
                         )
                     }
                 }
             } else {
                 Column(Modifier.fillMaxWidth().background(Color.White).padding(20.dp)) {
                     Text(
-                        "${if (type == RecType.EXPENSE) "支出" else "收入"}排行榜",
+                        "${if (type == RecType.EXPENSE) "支出" else "收入"}${if (dim == 0) "" else "标签"}排行榜",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = C.Ink
@@ -256,5 +267,24 @@ fun ChartScreen(onBack: () -> Unit, onOpenCategory: (Long) -> Unit) {
                 androidx.compose.material3.TextButton(onClick = { pickType = false }) { Text("关闭", color = C.Ink2) }
             }
         )
+    }
+}
+
+@Composable
+private fun DimToggle(dim: Int, onChange: (Int) -> Unit) {
+    Row(
+        Modifier.clip(RoundedCornerShape(14.dp)).background(C.IconCircle).padding(2.dp)
+    ) {
+        listOf("分类", "标签").forEachIndexed { i, text ->
+            val on = dim == i
+            Box(
+                Modifier.clip(RoundedCornerShape(12.dp))
+                    .background(if (on) Color.White else Color.Transparent)
+                    .clickable { onChange(i) }
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Text(text, fontSize = 11.sp, color = if (on) C.Ink else C.Ink3)
+            }
+        }
     }
 }
