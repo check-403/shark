@@ -38,9 +38,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sharkledger.app.ui.C
+import com.sharkledger.app.ui.appVersion
 import com.sharkledger.app.ui.HLine
 import com.sharkledger.app.ui.LocalRepo
 import com.sharkledger.app.ui.rememberData
@@ -58,6 +60,7 @@ fun MeScreen(
     onOpenTemplates: () -> Unit
 ) {
     val repo = LocalRepo.current
+    val context = LocalContext.current
     val bookId = rememberData(initial = 0L) { repo.defaultBookId() }
     val days = rememberData(bookId, initial = 0) { repo.activeDayCount(bookId) }
     val count = rememberData(bookId, initial = 0) { repo.recordCount(bookId) }
@@ -126,7 +129,7 @@ fun MeScreen(
 
             Spacer(Modifier.height(18.dp))
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text("鲨鱼账本 v1.0.0", fontSize = 11.sp, color = C.Ink3)
+                Text("鲨鱼账本 v${appVersion(context)}", fontSize = 11.sp, color = C.Ink3)
             }
             Spacer(Modifier.height(24.dp))
         }

@@ -98,3 +98,8 @@ fun parseIdList(raw: String): List<Long> =
     else raw.split(',').mapNotNull { it.trim().toLongOrNull() }
 
 fun joinIds(ids: Collection<Long>): String = ids.joinToString(",")
+
+/** 版本号唯一来源：build.gradle 的 versionName，避免界面里到处硬编码。 */
+fun appVersion(context: android.content.Context): String = runCatching {
+    context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""
+}.getOrDefault("")

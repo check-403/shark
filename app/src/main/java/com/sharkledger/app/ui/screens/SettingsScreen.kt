@@ -44,6 +44,7 @@ import com.sharkledger.app.data.Backup
 import com.sharkledger.app.data.Downloads
 import com.sharkledger.app.data.Xlsx
 import com.sharkledger.app.ui.C
+import com.sharkledger.app.ui.appVersion
 import com.sharkledger.app.ui.HLine
 import com.sharkledger.app.ui.LocalRepo
 import com.sharkledger.app.ui.SubPageBar
@@ -158,7 +159,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSecurity: () -> Unit) {
                         Spacer(Modifier.height(2.dp))
                         Text("本地优先，数据不离开这台设备", fontSize = 11.sp, color = C.Ink3)
                     }
-                    Text("v1.0.0", fontSize = 12.sp, color = C.Ink3)
+                    Text("v${appVersion(context)}", fontSize = 12.sp, color = C.Ink3)
                 }
             }
 
