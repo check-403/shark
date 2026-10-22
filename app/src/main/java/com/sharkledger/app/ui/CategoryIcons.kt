@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.Pets
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.PhoneIphone
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Redeem
@@ -87,6 +88,7 @@ object Ico {
         "refund" -> Icons.Outlined.Replay
         "giftin" -> Icons.Outlined.Redeem
         "other" -> Icons.Outlined.MoreHoriz
+        "transfer" -> Icons.Outlined.SwapHoriz
         else -> Icons.Outlined.Star
     }
 

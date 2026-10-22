@@ -48,7 +48,8 @@ data class RecordItem(
     val note: String,
     val labels: String,
     val occurredAt: Long,
-    val excluded: Boolean
+    val excluded: Boolean,
+    val toAccountName: String = ""
 )
 
 data class Budget(

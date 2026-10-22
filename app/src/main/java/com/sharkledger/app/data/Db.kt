@@ -376,7 +376,8 @@ class Repo(context: Context) {
                     note = c.getString(10),
                     labels = c.getString(11),
                     occurredAt = c.getLong(12),
-                    excluded = c.getInt(13) == 1
+                    excluded = c.getInt(13) == 1,
+                    toAccountName = c.getString(14) ?: ""
                 )
             }
         }
@@ -386,10 +387,11 @@ class Repo(context: Context) {
     private val recordSelect = """
         SELECT r.id, r.book_id, r.type, r.amount, r.category_id,
                IFNULL(c.name,''), IFNULL(c.icon,'other'), r.account_id, IFNULL(a.name,''),
-               r.to_account_id, r.note, r.labels, r.occurred_at, r.excluded
+               r.to_account_id, r.note, r.labels, r.occurred_at, r.excluded, IFNULL(b.name,'')
         FROM record r
         LEFT JOIN category c ON c.id = r.category_id
         LEFT JOIN account a ON a.id = r.account_id
+        LEFT JOIN account b ON b.id = r.to_account_id
     """.trimIndent()
 
     fun recordsBetween(bookId: Long, from: Long, to: Long): List<RecordItem> =
@@ -569,11 +571,13 @@ class Repo(context: Context) {
 
     fun updateRecord(
         id: Long, type: Int, amount: Long, categoryId: Long, accountId: Long,
-        note: String, labels: String, occurredAt: Long, excluded: Boolean
+        note: String, labels: String, occurredAt: Long, excluded: Boolean,
+        toAccountId: Long = 0
     ) {
         writable().update("record", ContentValues().apply {
             put("type", type); put("amount", amount); put("category_id", categoryId)
-            put("account_id", accountId); put("note", note); put("labels", labels)
+            put("account_id", accountId); put("to_account_id", toAccountId)
+            put("note", note); put("labels", labels)
             put("occurred_at", occurredAt); put("updated_at", System.currentTimeMillis())
             put("excluded", if (excluded) 1 else 0)
         }, "id=?", arrayOf(id.toString()))

@@ -60,6 +60,7 @@ import com.sharkledger.app.data.RecType
 import com.sharkledger.app.data.RecordTemplate
 import com.sharkledger.app.ui.C
 import com.sharkledger.app.ui.CategoryBadge
+import com.sharkledger.app.ui.Ico
 import com.sharkledger.app.ui.LocalRepo
 import com.sharkledger.app.ui.centsToInput
 import com.sharkledger.app.ui.fromLocal
@@ -85,6 +86,8 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
     var stage by remember { mutableStateOf(Stage.PICK) }
     var buffer by remember { mutableStateOf(existing?.let { centsToInput(it.amount) } ?: "0") }
     var acc by remember { mutableStateOf<Long?>(null) }
+    var toAcc by remember { mutableStateOf<Long?>(existing?.toAccountId?.takeIf { it > 0 }) }
+    var transferMsg by remember { mutableStateOf<String?>(null) }
     var accOp by remember { mutableStateOf<String?>(null) }
     var accumulator by remember { mutableStateOf<Long?>(null) }
     var note by remember { mutableStateOf(existing?.note ?: "") }
@@ -115,6 +118,10 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
         if (selected == null && existing != null) {
             selected = cats.firstOrNull { it.id == existing.categoryId }
         }
+    }
+
+    LaunchedEffect(Unit) {
+        if (type == RecType.TRANSFER) stage = Stage.INPUT
     }
 
     fun result(): Long {
@@ -148,25 +155,34 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
         val cents = result()
         if (cents <= 0) { onDone(); return }
         val at = fromLocal(LocalDateTime.of(date, time))
+        val isTransfer = type == RecType.TRANSFER
+        val fromId = account?.id ?: 0L
+        val toId = toAcc ?: 0L
+        if (isTransfer && (fromId <= 0L || toId <= 0L || fromId == toId)) {
+            transferMsg = "请选择不同的转出与转入账户"
+            return
+        }
         if (existing != null) {
             repo.updateRecord(
                 id = existing.id,
                 type = type,
                 amount = cents,
-                categoryId = selected?.id ?: existing.categoryId,
-                accountId = account?.id ?: existing.accountId,
+                categoryId = if (isTransfer) 0L else (selected?.id ?: existing.categoryId),
+                accountId = fromId.takeIf { it > 0 } ?: existing.accountId,
                 note = note,
                 labels = joinIds(selectedLabels),
                 occurredAt = at,
-                excluded = existing.excluded
+                excluded = existing.excluded,
+                toAccountId = if (isTransfer) toId else 0L
             )
         } else {
             repo.addRecord(
                 bookId = bookId,
                 type = type,
                 amount = cents,
-                categoryId = selected?.id ?: 0,
-                accountId = account?.id ?: 0,
+                categoryId = if (isTransfer) 0L else (selected?.id ?: 0L),
+                accountId = fromId,
+                toAccountId = if (isTransfer) toId else 0L,
                 note = note,
                 labels = joinIds(selectedLabels),
                 occurredAt = at
@@ -191,9 +207,20 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Spacer(Modifier.width(12.dp))
-                TypeTab("支出", type == RecType.EXPENSE) { type = RecType.EXPENSE }
+                TypeTab("支出", type == RecType.EXPENSE) {
+                    if (type == RecType.TRANSFER) stage = Stage.PICK
+                    type = RecType.EXPENSE
+                }
                 Spacer(Modifier.width(26.dp))
-                TypeTab("收入", type == RecType.INCOME) { type = RecType.INCOME }
+                TypeTab("收入", type == RecType.INCOME) {
+                    if (type == RecType.TRANSFER) stage = Stage.PICK
+                    type = RecType.INCOME
+                }
+                Spacer(Modifier.width(26.dp))
+                TypeTab("转账", type == RecType.TRANSFER) {
+                    type = RecType.TRANSFER
+                    stage = Stage.INPUT
+                }
                 Spacer(Modifier.weight(1f))
                 Text(
                     "取消",
@@ -240,6 +267,35 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
                 }
             }
 
+            if (type == RecType.TRANSFER) {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(4),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 10.dp, bottom = 40.dp)
+                ) {
+                    items(accounts, key = { it.id }) { a ->
+                        Column(
+                            Modifier.padding(vertical = 9.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    acc = a.id
+                                    stage = Stage.INPUT
+                                }.padding(vertical = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Box(
+                                Modifier.size(50.dp).clip(RoundedCornerShape(16.dp))
+                                    .background(if (acc == a.id) C.Brand else C.IconCircle),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Ico.account(a.type), null, Modifier.size(22.dp), tint = C.Ink)
+                            }
+                            Spacer(Modifier.height(7.dp))
+                            Text(a.name, fontSize = 12.sp, color = if (acc == a.id) C.Ink else C.Ink2)
+                        }
+                    }
+                }
+            } else {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(4),
                 modifier = Modifier.fillMaxSize(),
@@ -266,6 +322,7 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
                     }
                 }
             }
+            }
         }
 
         if (stage == Stage.INPUT) {
@@ -283,9 +340,15 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        CategoryBadge(selected?.icon ?: "other", size = 30, selected = true)
-                        Spacer(Modifier.width(8.dp))
-                        Text(selected?.name ?: "", fontSize = 15.sp, color = C.Ink)
+                        if (type == RecType.TRANSFER) {
+                            CategoryBadge("transfer", size = 30, selected = true)
+                            Spacer(Modifier.width(8.dp))
+                            Text("转账", fontSize = 15.sp, color = C.Ink)
+                        } else {
+                            CategoryBadge(selected?.icon ?: "other", size = 30, selected = true)
+                            Spacer(Modifier.width(8.dp))
+                            Text(selected?.name ?: "", fontSize = 15.sp, color = C.Ink)
+                        }
                     }
                     Spacer(Modifier.weight(1f))
                     if (accumulator != null && accOp != null) {
@@ -308,12 +371,21 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
                     Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    AccountChip(account, accounts) { picked -> acc = picked.id }
-                    Spacer(Modifier.width(8.dp))
-                    LabelChip(
-                        count = selectedLabels.size,
-                        onClick = { labelPicker = true }
-                    )
+                    if (type == RecType.TRANSFER) {
+                        AccountChip(account, accounts) { picked -> acc = picked.id }
+                        Text("→", fontSize = 13.sp, color = C.Ink2, modifier = Modifier.padding(horizontal = 6.dp))
+                        AccountChip(
+                            accounts.firstOrNull { it.id == toAcc },
+                            accounts.filter { it.id != account?.id }
+                        ) { picked -> toAcc = picked.id }
+                    } else {
+                        AccountChip(account, accounts) { picked -> acc = picked.id }
+                        Spacer(Modifier.width(8.dp))
+                        LabelChip(
+                            count = selectedLabels.size,
+                            onClick = { labelPicker = true }
+                        )
+                    }
                     Spacer(Modifier.width(10.dp))
                     Box(Modifier.weight(1f).clickable { noteEdit = true }) {
                         if (note.isBlank()) {
@@ -384,6 +456,17 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
                 TextButton(onClick = { note = temp.trim(); noteEdit = false }) { Text("确定", color = C.Ink) }
             },
             dismissButton = { TextButton(onClick = { noteEdit = false }) { Text("取消", color = C.Ink2) } }
+        )
+    }
+
+    transferMsg?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { transferMsg = null },
+            title = { Text("无法保存") },
+            text = { Text(msg, fontSize = 13.sp) },
+            confirmButton = {
+                TextButton(onClick = { transferMsg = null }) { Text("好", color = C.Ink) }
+            }
         )
     }
 

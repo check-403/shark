@@ -379,17 +379,23 @@ private fun RecordRow(
                 .padding(horizontal = 18.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            CategoryBadge(record.categoryIcon, size = 38)
+            CategoryBadge(
+                if (record.type == RecType.TRANSFER) "transfer" else record.categoryIcon,
+                size = 38
+            )
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    record.categoryName,
+                    if (record.type == RecType.TRANSFER) "转账" else record.categoryName,
                     fontSize = 15.sp,
                     color = C.Ink,
                     fontWeight = FontWeight.Normal
                 )
-                if (record.note.isNotBlank()) {
-                    Text(record.note, fontSize = 11.sp, color = C.Ink3, maxLines = 1)
+                val sub = if (record.type == RecType.TRANSFER) {
+                    "${record.accountName} → ${record.toAccountName.ifBlank { "?" }}"
+                } else record.note
+                if (sub.isNotBlank()) {
+                    Text(sub, fontSize = 11.sp, color = C.Ink3, maxLines = 1)
                 }
                 if (tags.isNotEmpty()) {
                     Spacer(Modifier.height(3.dp))
@@ -410,14 +416,22 @@ private fun RecordRow(
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    if (record.type == RecType.INCOME) "+${money(record.amount, symbol = false)}"
-                    else "-${money(record.amount, symbol = false)}",
+                    when (record.type) {
+                        RecType.INCOME -> "+${money(record.amount, symbol = false)}"
+                        RecType.TRANSFER -> money(record.amount, symbol = false)
+                        else -> "-${money(record.amount, symbol = false)}"
+                    },
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Medium,
-                    color = if (record.type == RecType.INCOME) C.Income else C.Ink
+                    color = when (record.type) {
+                        RecType.INCOME -> C.Income
+                        RecType.TRANSFER -> C.Ink2
+                        else -> C.Ink
+                    }
                 )
                 Text(
-                    "${record.accountName} ${timeText(record.occurredAt)}",
+                    if (record.type == RecType.TRANSFER) timeText(record.occurredAt)
+                    else "${record.accountName} ${timeText(record.occurredAt)}",
                     fontSize = 10.sp,
                     color = C.Ink3
                 )
@@ -430,7 +444,7 @@ private fun RecordRow(
             ) {
                 ActionChip("删除") { onDelete() }
                 ActionChip("编辑") { onEdit() }
-                ActionChip("存为模板") { onSaveTemplate() }
+                if (record.type != RecType.TRANSFER) ActionChip("存为模板") { onSaveTemplate() }
             }
         }
         Box(Modifier.fillMaxWidth().padding(start = 68.dp).height(1.dp).background(C.Line))
