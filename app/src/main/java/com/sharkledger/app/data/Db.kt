@@ -356,8 +356,25 @@ class Repo(context: Context) {
         return list
     }
 
-    fun dayTotals(bookId: Long, from: Long, to: Long): List<DayTotal> {
-        val list = mutableListOf<DayTotal>()
+    /** 当月超支的预算项：总预算（category_id=0）与各分类预算，按超支金额降序。 */
+    fun budgetOvers(bookId: Long, from: Long, to: Long, month: String): List<BudgetOver> {
+        val totals = categoryTotals(bookId, from, to, RecType.EXPENSE)
+        val spentTotal = totals.sumOf { it.total }
+        val byCat = totals.associateBy { it.categoryId }
+        val list = mutableListOf<BudgetOver>()
+        budgets(bookId, month).forEach { b ->
+            if (b.amount <= 0) return@forEach
+            if (b.categoryId == 0L) {
+                if (spentTotal > b.amount) list += BudgetOver("本月总预算", b.amount, spentTotal)
+            } else {
+                val spent = byCat[b.categoryId]?.total ?: 0L
+                if (spent > b.amount) list += BudgetOver(byCat[b.categoryId]?.name ?: "分类", b.amount, spent)
+            }
+        }
+        return list.sortedByDescending { it.over }
+    }
+
+    fun dayTotals(bookId: Long, from: Long, to: Long): List<DayTotal> {        val list = mutableListOf<DayTotal>()
         writable().rawQuery(
             """SELECT CAST(strftime('%d', r.occurred_at/1000, 'unixepoch', 'localtime') AS INTEGER) d,
                       IFNULL(SUM(CASE WHEN type=1 THEN amount ELSE 0 END),0),

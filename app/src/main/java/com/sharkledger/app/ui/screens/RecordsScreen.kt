@@ -23,6 +23,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.PieChart
 import androidx.compose.material.icons.outlined.ReceiptLong
@@ -40,9 +42,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sharkledger.app.data.BudgetAlertPrefs
+import com.sharkledger.app.data.BudgetOver
 import com.sharkledger.app.data.MonthSummary
 import com.sharkledger.app.data.RecType
 import com.sharkledger.app.data.RecordItem
@@ -53,6 +58,7 @@ import com.sharkledger.app.ui.EmptyView
 import com.sharkledger.app.ui.MonthPickerDialog
 import com.sharkledger.app.ui.dayTitle
 import com.sharkledger.app.ui.money
+import com.sharkledger.app.ui.monthKey
 import com.sharkledger.app.ui.monthRange
 import com.sharkledger.app.ui.parseIdList
 import com.sharkledger.app.ui.rememberData
@@ -87,6 +93,17 @@ fun RecordsScreen(
         repo.summary(bookId, from, to)
     }
     val labelMap = rememberData(initial = emptyMap<Long, String>()) { repo.labelMap() }
+
+    val context = LocalContext.current
+    var alertHidden by remember { mutableStateOf(BudgetAlertPrefs.isHiddenToday(context)) }
+    val isCurrentMonth = ym == YearMonth.now()
+    val overs = rememberData(bookId, ym, initial = emptyList<BudgetOver>()) {
+        if (ym != YearMonth.now()) emptyList()
+        else {
+            val (from, to) = monthRange(ym)
+            repo.budgetOvers(bookId, from, to, monthKey(ym))
+        }
+    }
 
     val grouped = remember(records) {
         records.groupBy { toLocal(it.occurredAt).toLocalDate() }.toSortedMap(compareByDescending { it })
@@ -166,6 +183,18 @@ fun RecordsScreen(
         )
 
         Spacer(Modifier.height(4.dp))
+
+        if (isCurrentMonth && overs.isNotEmpty() && !alertHidden) {
+            BudgetAlertBar(
+                overs = overs,
+                onOpenBudget = onOpenBudget,
+                onDismiss = {
+                    BudgetAlertPrefs.hideToday(context)
+                    alertHidden = true
+                }
+            )
+            Spacer(Modifier.height(6.dp))
+        }
 
         if (records.isEmpty()) {
             EmptyView("本月还没有记录，点下方 + 记一笔")
@@ -266,6 +295,47 @@ private fun QuickItem(label: String, icon: androidx.compose.ui.graphics.vector.I
         }
         Spacer(Modifier.height(6.dp))
         Text(label, fontSize = 11.sp, color = C.Ink2)
+    }
+}
+
+@Composable
+private fun BudgetAlertBar(
+    overs: List<BudgetOver>,
+    onOpenBudget: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val first = overs.first()
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp)
+            .clip(RoundedCornerShape(12.dp)).background(Color(0xFFFFF3F1))
+            .clickable { onOpenBudget() }
+            .padding(start = 12.dp, end = 2.dp, top = 9.dp, bottom = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Outlined.ErrorOutline, null, Modifier.size(15.dp), tint = C.Danger)
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                "${first.name}超支 ${money(first.over)}",
+                fontSize = 12.sp,
+                color = C.Danger,
+                fontWeight = FontWeight.Medium
+            )
+            if (overs.size > 1) {
+                Text("另有 ${overs.size - 1} 项超支", fontSize = 10.sp, color = C.Ink3)
+            }
+        }
+        Text(
+            "查看",
+            fontSize = 12.sp,
+            color = C.Danger,
+            modifier = Modifier.padding(horizontal = 8.dp)
+        )
+        Icon(
+            Icons.Outlined.Close, "不再提示",
+            Modifier.size(16.dp).clickable { onDismiss() }.padding(2.dp),
+            tint = C.Ink3
+        )
     }
 }
 

@@ -32,10 +32,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sharkledger.app.data.Budget
+import com.sharkledger.app.data.BudgetAlertPrefs
 import com.sharkledger.app.data.Category
 import com.sharkledger.app.data.CategoryTotal
 import com.sharkledger.app.data.RecType
@@ -53,6 +55,7 @@ import kotlin.math.roundToLong
 @Composable
 fun BudgetScreen(onBack: () -> Unit) {
     val repo = LocalRepo.current
+    val context = LocalContext.current
     var ym by remember { mutableStateOf(YearMonth.now()) }
     var editTotal by remember { mutableStateOf(false) }
     var editCat by remember { mutableStateOf<Category?>(null) }
@@ -188,6 +191,7 @@ fun BudgetScreen(onBack: () -> Unit) {
     if (editTotal) {
         AmountDialog("设置总预算", totalBudget) { cents ->
             repo.setBudget(bookId, 0L, month, cents)
+            BudgetAlertPrefs.clear(context)
             editTotal = false
         }
     }
@@ -195,6 +199,7 @@ fun BudgetScreen(onBack: () -> Unit) {
         val cur = budgets.firstOrNull { it.categoryId == cat.id }?.amount ?: 0L
         AmountDialog("${cat.name} 预算", cur) { cents ->
             repo.setBudget(bookId, cat.id, month, cents)
+            BudgetAlertPrefs.clear(context)
             editCat = null
         }
     }

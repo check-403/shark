@@ -83,6 +83,11 @@ data class CategoryTotal(
     val total: Long
 )
 
+/** 某个月度预算的超支情况。 */
+data class BudgetOver(val name: String, val budget: Long, val spent: Long) {
+    val over: Long get() = (spent - budget).coerceAtLeast(0L)
+}
+
 data class DayTotal(val day: Int, val income: Long, val expense: Long)
 
 data class MonthSummary(val income: Long, val expense: Long) {
