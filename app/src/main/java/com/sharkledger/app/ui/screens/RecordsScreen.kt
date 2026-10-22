@@ -54,6 +54,7 @@ import com.sharkledger.app.ui.MonthPickerDialog
 import com.sharkledger.app.ui.dayTitle
 import com.sharkledger.app.ui.money
 import com.sharkledger.app.ui.monthRange
+import com.sharkledger.app.ui.parseIdList
 import com.sharkledger.app.ui.rememberData
 import com.sharkledger.app.ui.timeText
 import com.sharkledger.app.ui.toLocal
@@ -85,6 +86,7 @@ fun RecordsScreen(
         val (from, to) = monthRange(ym)
         repo.summary(bookId, from, to)
     }
+    val labelMap = rememberData(initial = emptyMap<Long, String>()) { repo.labelMap() }
 
     val grouped = remember(records) {
         records.groupBy { toLocal(it.occurredAt).toLocalDate() }.toSortedMap(compareByDescending { it })
@@ -187,6 +189,7 @@ fun RecordsScreen(
                     items(list, key = { it.id }) { record ->
                         RecordRow(
                             record = record,
+                            labelMap = labelMap,
                             onEdit = { onEdit(record.id) },
                             onDelete = { pendingDelete = record }
                         )
@@ -267,8 +270,16 @@ private fun QuickItem(label: String, icon: androidx.compose.ui.graphics.vector.I
 }
 
 @Composable
-private fun RecordRow(record: RecordItem, onEdit: () -> Unit, onDelete: () -> Unit) {
+private fun RecordRow(
+    record: RecordItem,
+    labelMap: Map<Long, String>,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
     var expanded by remember { mutableStateOf(false) }
+    val tags = remember(record.labels, labelMap) {
+        parseIdList(record.labels).mapNotNull { labelMap[it] }
+    }
     Column(Modifier.background(Color.White)) {
         Row(
             Modifier.fillMaxWidth().clickable { expanded = !expanded }
@@ -286,6 +297,22 @@ private fun RecordRow(record: RecordItem, onEdit: () -> Unit, onDelete: () -> Un
                 )
                 if (record.note.isNotBlank()) {
                     Text(record.note, fontSize = 11.sp, color = C.Ink3, maxLines = 1)
+                }
+                if (tags.isNotEmpty()) {
+                    Spacer(Modifier.height(3.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        tags.take(3).forEach { t ->
+                            Text(
+                                "#$t",
+                                fontSize = 10.sp,
+                                color = C.Ink2,
+                                modifier = Modifier.padding(end = 6.dp)
+                            )
+                        }
+                        if (tags.size > 3) {
+                            Text("+${tags.size - 3}", fontSize = 10.sp, color = C.Ink3)
+                        }
+                    }
                 }
             }
             Column(horizontalAlignment = Alignment.End) {

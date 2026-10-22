@@ -11,7 +11,7 @@ class Db(context: Context) : SQLiteOpenHelper(context.applicationContext, NAME, 
 
     companion object {
         const val NAME = "sharkledger.db"
-        const val VERSION = 1
+        const val VERSION = 2
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -139,9 +139,25 @@ class Db(context: Context) : SQLiteOpenHelper(context.applicationContext, NAME, 
                 put("name", name); put("type", type); put("sort", index); put("initial", 0L)
             })
         }
+
+        seedLabels(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    private fun seedLabels(db: SQLiteDatabase) {
+        val empty = db.rawQuery("SELECT COUNT(*) FROM label", null).use {
+            it.moveToFirst() && it.getInt(0) == 0
+        }
+        if (!empty) return
+        Defaults.labels.forEachIndexed { index, name ->
+            db.insert("label", null, ContentValues().apply {
+                put("name", name); put("sort", index)
+            })
+        }
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) seedLabels(db)
+    }
 }
 
 class Repo(context: Context) {
@@ -201,6 +217,14 @@ class Repo(context: Context) {
             while (c.moveToNext()) list += LabelItem(c.getLong(0), c.getString(1), c.getInt(2))
         }
         return list
+    }
+
+    fun labelMap(): Map<Long, String> {
+        val map = HashMap<Long, String>()
+        writable().rawQuery("SELECT id,name FROM label", null).use { c ->
+            while (c.moveToNext()) map[c.getLong(0)] = c.getString(1)
+        }
+        return map
     }
 
     // ---------------- 流水 ----------------

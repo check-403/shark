@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -20,12 +21,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Backspace
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
@@ -49,14 +53,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sharkledger.app.data.Account
 import com.sharkledger.app.data.Category
+import com.sharkledger.app.data.LabelItem
 import com.sharkledger.app.data.RecType
 import com.sharkledger.app.ui.C
 import com.sharkledger.app.ui.CategoryBadge
 import com.sharkledger.app.ui.LocalRepo
 import com.sharkledger.app.ui.centsToInput
 import com.sharkledger.app.ui.fromLocal
+import com.sharkledger.app.ui.joinIds
 import com.sharkledger.app.ui.money
 import com.sharkledger.app.ui.parseAmountToCents
+import com.sharkledger.app.ui.parseIdList
 import com.sharkledger.app.ui.rememberData
 import com.sharkledger.app.ui.toLocal
 import java.time.LocalDate
@@ -79,6 +86,10 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
     var accumulator by remember { mutableStateOf<Long?>(null) }
     var note by remember { mutableStateOf(existing?.note ?: "") }
     var noteEdit by remember { mutableStateOf(false) }
+    var labelPicker by remember { mutableStateOf(false) }
+    var selectedLabels by remember {
+        mutableStateOf(existing?.labels?.let { parseIdList(it).toSet() } ?: emptySet())
+    }
     var showDate by remember { mutableStateOf(false) }
     var date by remember {
         mutableStateOf(existing?.let { toLocal(it.occurredAt).toLocalDate() } ?: LocalDate.now())
@@ -88,6 +99,7 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
     }
 
     val cats = rememberData(type, initial = emptyList<Category>()) { repo.categories(type) }
+    val allLabels = rememberData(initial = emptyList<LabelItem>()) { repo.labels() }
     val accounts = rememberData(initial = emptyList<Account>()) { repo.accounts() }
     val account = accounts.firstOrNull { it.id == acc } ?: accounts.firstOrNull()
     val bookId = rememberData(initial = 0L) { repo.defaultBookId() }
@@ -137,7 +149,7 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
                 categoryId = selected?.id ?: existing.categoryId,
                 accountId = account?.id ?: existing.accountId,
                 note = note,
-                labels = existing.labels,
+                labels = joinIds(selectedLabels),
                 occurredAt = at,
                 excluded = existing.excluded
             )
@@ -149,7 +161,7 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
                 categoryId = selected?.id ?: 0,
                 accountId = account?.id ?: 0,
                 note = note,
-                labels = "",
+                labels = joinIds(selectedLabels),
                 occurredAt = at
             )
         }
@@ -253,7 +265,12 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     AccountChip(account, accounts) { picked -> acc = picked.id }
-                    Spacer(Modifier.width(12.dp))
+                    Spacer(Modifier.width(8.dp))
+                    LabelChip(
+                        count = selectedLabels.size,
+                        onClick = { labelPicker = true }
+                    )
+                    Spacer(Modifier.width(10.dp))
                     Box(Modifier.weight(1f).clickable { noteEdit = true }) {
                         if (note.isBlank()) {
                             Text("备注：点击填写", fontSize = 13.sp, color = C.Ink3)
@@ -323,6 +340,16 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
                 TextButton(onClick = { note = temp.trim(); noteEdit = false }) { Text("确定", color = C.Ink) }
             },
             dismissButton = { TextButton(onClick = { noteEdit = false }) { Text("取消", color = C.Ink2) } }
+        )
+    }
+
+    if (labelPicker) {
+        LabelPickerDialog(
+            labels = allLabels,
+            selected = selectedLabels,
+            onDismiss = { labelPicker = false },
+            onConfirm = { picked -> selectedLabels = picked; labelPicker = false },
+            onCreate = { name -> repo.addLabel(name) }
         )
     }
 
@@ -433,4 +460,98 @@ private fun dateLabel(d: LocalDate): String {
         today.minusDays(1) -> "昨天"
         else -> "${d.monthValue}/${d.dayOfMonth}"
     }
+}
+
+@Composable
+private fun LabelChip(count: Int, onClick: () -> Unit) {
+    Row(
+        Modifier.clip(RoundedCornerShape(20.dp)).background(C.IconCircle).clickable { onClick() }
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            if (count > 0) "标签 $count" else "标签",
+            fontSize = 12.sp,
+            color = if (count > 0) C.Ink else C.Ink2
+        )
+        Icon(
+            Icons.Outlined.ArrowDropDown, null, Modifier.size(14.dp),
+            tint = if (count > 0) C.Ink else C.Ink2
+        )
+    }
+}
+
+@Composable
+private fun LabelPickerDialog(
+    labels: List<LabelItem>,
+    selected: Set<Long>,
+    onDismiss: () -> Unit,
+    onConfirm: (Set<Long>) -> Unit,
+    onCreate: (String) -> Unit
+) {
+    var checked by remember(selected) { mutableStateOf(selected) }
+    var newName by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("选择标签") },
+        text = {
+            Column {
+                if (labels.isEmpty()) {
+                    Text("还没有标签，在下面输入框新建一个", fontSize = 12.sp, color = C.Ink3)
+                    Spacer(Modifier.height(8.dp))
+                }
+                Column(
+                    Modifier.heightIn(max = 210.dp).verticalScroll(rememberScrollState())
+                ) {
+                    labels.forEach { l ->
+                        val on = checked.contains(l.id)
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                checked = if (on) checked - l.id else checked + l.id
+                            }.padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                Modifier.size(20.dp).clip(RoundedCornerShape(6.dp))
+                                    .background(if (on) C.Brand else C.IconCircle),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (on) {
+                                    Icon(Icons.Outlined.Check, null, Modifier.size(13.dp), tint = C.Ink)
+                                }
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Text("# ${l.name}", fontSize = 14.sp, color = C.Ink)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = newName,
+                        onValueChange = { if (it.length <= 12) newName = it },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        textStyle = TextStyle(fontSize = 13.sp),
+                        placeholder = { Text("新建标签名", fontSize = 12.sp) }
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    TextButton(onClick = {
+                        val n = newName.trim()
+                        if (n.isNotEmpty()) {
+                            onCreate(n)
+                            newName = ""
+                        }
+                    }) { Text("添加", color = C.Ink, fontSize = 13.sp) }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(checked) }) { Text("完成", color = C.Ink) }
+        },
+        dismissButton = {
+            TextButton(onClick = { onConfirm(emptySet()) }) { Text("清空", color = C.Ink2) }
+        }
+    )
 }

@@ -91,3 +91,10 @@ fun ymTitle(ym: YearMonth): String = "${ym.year}年${ym.monthValue}月"
 
 fun percent(part: Long, whole: Long): Float =
     if (whole <= 0) 0f else (part.toDouble() / whole.toDouble()).toFloat()
+
+/** 解析以逗号分隔的 id 列表（记录里的标签字段）。 */
+fun parseIdList(raw: String): List<Long> =
+    if (raw.isBlank()) emptyList()
+    else raw.split(',').mapNotNull { it.trim().toLongOrNull() }
+
+fun joinIds(ids: Collection<Long>): String = ids.joinToString(",")

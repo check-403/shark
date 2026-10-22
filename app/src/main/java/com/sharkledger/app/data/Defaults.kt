@@ -58,4 +58,11 @@ object Defaults {
         "储蓄卡" to 1,
         "信用卡" to 2
     )
+
+    /** 预置标签：让标签选择器开箱可用，用户可在「标签管理」里删改。 */
+    val labels: List<String> = listOf(
+        "报销",
+        "家庭",
+        "可省"
+    )
 }
