@@ -85,7 +85,8 @@ fun BooksScreen(onBack: () -> Unit) {
                 Row(
                     Modifier.fillMaxWidth().padding(bottom = 10.dp)
                         .clip(RoundedCornerShape(14.dp)).background(Color.White)
-                        .clickable { editing = b }.padding(16.dp),
+                        .clickable { if (!b.isDefault) repo.setDefaultBook(b.id) }
+                        .padding(start = 16.dp, end = 8.dp, top = 16.dp, bottom = 16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
@@ -96,9 +97,19 @@ fun BooksScreen(onBack: () -> Unit) {
                     Text(b.name, fontSize = 15.sp, color = C.Ink)
                     if (b.isDefault) {
                         Spacer(Modifier.width(8.dp))
-                        Text("默认", fontSize = 10.sp, color = C.Ink3)
+                        Box(
+                            Modifier.clip(RoundedCornerShape(8.dp)).background(C.Brand)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text("当前", fontSize = 10.sp, color = C.Ink)
+                        }
                     }
                     Spacer(Modifier.weight(1f))
+                    Icon(
+                        Icons.Outlined.Edit, "重命名", Modifier.size(18.dp)
+                            .clickable { editing = b }.padding(end = 2.dp), tint = C.Ink3
+                    )
+                    Spacer(Modifier.width(14.dp))
                     if (books.size > 1) {
                         Icon(
                             Icons.Outlined.Delete, "删除", Modifier.size(19.dp)

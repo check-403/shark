@@ -506,12 +506,33 @@ class Repo(context: Context) {
         bump()
     }
 
-    fun deleteBook(id: Long) {
+    /** 切换当前账本：只有一条记录的 is_default=1，其余清零。 */
+    fun setDefaultBook(id: Long) {
         val w = writable()
-        if (books().size <= 1) return
+        w.beginTransaction()
+        try {
+            w.execSQL("UPDATE book SET is_default=0")
+            w.execSQL("UPDATE book SET is_default=1 WHERE id=?", arrayOf<Any>(id))
+            w.setTransactionSuccessful()
+        } finally {
+            w.endTransaction()
+        }
+        bump()
+    }
+
+    fun deleteBook(id: Long) {
+        val list = books()
+        if (list.size <= 1) return
+        val wasDefault = list.firstOrNull { it.id == id }?.isDefault == true
+        val w = writable()
         w.delete("record", "book_id=?", arrayOf(id.toString()))
         w.delete("budget", "book_id=?", arrayOf(id.toString()))
         w.delete("book", "id=?", arrayOf(id.toString()))
+        if (wasDefault) {
+            list.firstOrNull { it.id != id }?.let { next ->
+                w.execSQL("UPDATE book SET is_default=1 WHERE id=?", arrayOf<Any>(next.id))
+            }
+        }
         bump()
     }
 
