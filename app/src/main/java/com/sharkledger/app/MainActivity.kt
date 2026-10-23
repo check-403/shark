@@ -68,6 +68,7 @@ import com.sharkledger.app.ui.screens.DiscoverScreen
 import com.sharkledger.app.ui.screens.LabelsScreen
 import com.sharkledger.app.ui.screens.LockOverlay
 import com.sharkledger.app.ui.screens.MeScreen
+import com.sharkledger.app.ui.screens.MonthBillScreen
 import com.sharkledger.app.ui.screens.RecordsScreen
 import com.sharkledger.app.ui.screens.SearchScreen
 import com.sharkledger.app.ui.screens.SecurityScreen
@@ -207,7 +208,8 @@ fun AppRoot() {
                         onOpenAuto = { nav.navigate("auto") },
                         onOpenYearBill = { nav.navigate("yearbill") },
                         onOpenTemplates = { nav.navigate("templates") },
-                        onOpenTrash = { nav.navigate("trash") }
+                        onOpenTrash = { nav.navigate("trash") },
+                        onOpenMonthBill = { nav.navigate("monthbill") }
                     )
                 }
                 composable(
@@ -228,6 +230,7 @@ fun AppRoot() {
                 composable("labels") { LabelsScreen(onBack = { nav.popBackStack() }) }
                 composable("templates") { TemplatesScreen(onBack = { nav.popBackStack() }) }
                 composable("trash") { TrashScreen(onBack = { nav.popBackStack() }) }
+                composable("monthbill") { MonthBillScreen(onBack = { nav.popBackStack() }) }
                 composable("settings") {
                     SettingsScreen(
                         onBack = { nav.popBackStack() },

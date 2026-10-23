@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Class
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -59,7 +60,8 @@ fun MeScreen(
     onOpenAuto: () -> Unit,
     onOpenYearBill: () -> Unit,
     onOpenTemplates: () -> Unit,
-    onOpenTrash: () -> Unit
+    onOpenTrash: () -> Unit,
+    onOpenMonthBill: () -> Unit
 ) {
     val repo = LocalRepo.current
     val context = LocalContext.current
@@ -121,6 +123,8 @@ fun MeScreen(
                 ListRow("记账模板", Icons.Outlined.Bolt, onOpenTemplates)
                 HLine()
                 ListRow("回收站", Icons.Outlined.DeleteOutline, onOpenTrash)
+                HLine()
+                ListRow("月度账单", Icons.Outlined.CalendarMonth, onOpenMonthBill)
                 HLine()
                 ListRow("年度账单", Icons.Outlined.Description, onOpenYearBill)
             }
