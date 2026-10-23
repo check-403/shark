@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -45,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -416,6 +418,7 @@ fun AutoRecordScreen(onBack: () -> Unit) {
     val rules = rememberData(initial = emptyList<AutoRecord>()) { repo.autoRecords() }
     val cats = rememberData(RecType.EXPENSE, initial = emptyList<Category>()) { repo.categories(RecType.EXPENSE) }
     var adding by remember { mutableStateOf(false) }
+    var pendingDelete by remember { mutableStateOf<AutoRecord?>(null) }
 
     Column(Modifier.fillMaxSize().background(C.Bg)) {
         SubPageBar("自动记账", onBack) {
@@ -445,15 +448,22 @@ fun AutoRecordScreen(onBack: () -> Unit) {
                                 "${cat?.name ?: "分类"} ${money(rule.amount)}",
                                 fontSize = 14.sp, color = C.Ink
                             )
-                            Text(
-                                "${cycleText(rule.cycle)} · 下次 ${dateText(rule.nextAt)}" +
-                                    if (rule.note.isNotBlank()) " · ${rule.note}" else "",
-                                fontSize = 11.sp, color = C.Ink3
-                            )
+                            val meta = buildString {
+                                append(cycleText(rule.cycle, rule.interval))
+                                append(" · 下次 ").append(dateText(rule.nextAt))
+                                if (rule.endAt > 0) append(" · 至 ").append(dateText(rule.endAt))
+                                if (rule.note.isNotBlank()) append(" · ").append(rule.note)
+                            }
+                            Text(meta, fontSize = 11.sp, color = C.Ink3)
                         }
                         Switch(
                             checked = rule.enabled,
                             onCheckedChange = { repo.setAutoEnabled(rule.id, it) }
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Icon(
+                            Icons.Outlined.Delete, "删除规则", Modifier.size(18.dp)
+                                .clickable { pendingDelete = rule }, tint = C.Ink3
                         )
                     }
                 }
@@ -461,23 +471,55 @@ fun AutoRecordScreen(onBack: () -> Unit) {
         }
     }
 
+    pendingDelete?.let { rule ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("删除这条规则") },
+            text = {
+                Text(
+                    "已生成的记录会保留，只是不再自动记账。",
+                    fontSize = 13.sp, color = C.Ink2
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { repo.deleteAuto(rule.id); pendingDelete = null }) {
+                    Text("删除", color = C.Danger)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) { Text("取消", color = C.Ink2) }
+            }
+        )
+    }
+
     if (adding) {
-        AutoAddDialog(cats) { amount, catId, cycle, note ->
+        AutoAddDialog(cats) { amount, catId, cycle, note, interval, endAt ->
             repo.addAuto(
                 bookId = repo.defaultBookId(), type = RecType.EXPENSE, amount = amount,
                 categoryId = catId, accountId = repo.accounts().firstOrNull()?.id ?: 0,
-                note = note, cycle = cycle, dayOfMonth = LocalDate.now().dayOfMonth
+                note = note, cycle = cycle, dayOfMonth = LocalDate.now().dayOfMonth,
+                interval = interval, endAt = endAt
             )
             adding = false
         }
     }
 }
 
-private fun cycleText(cycle: Int): String = when (cycle) {
-    0 -> "每天"
-    1 -> "每周"
-    2 -> "每月"
-    else -> "每年"
+private fun cycleText(cycle: Int, interval: Int = 1): String {
+    val unit = when (cycle) {
+        0 -> "天"
+        1 -> "周"
+        2 -> "月"
+        else -> "年"
+    }
+    return if (interval <= 1) "每$unit" else "每 $interval $unit"
+}
+
+private fun cycleUnit(cycle: Int): String = when (cycle) {
+    0 -> "天"
+    1 -> "周"
+    2 -> "月"
+    else -> "年"
 }
 
 private fun dateText(ms: Long): String {
@@ -486,14 +528,21 @@ private fun dateText(ms: Long): String {
 }
 
 @Composable
-private fun AutoAddDialog(cats: List<Category>, onDone: (Long, Long, Int, String) -> Unit) {
+private fun AutoAddDialog(
+    cats: List<Category>,
+    onDone: (Long, Long, Int, String, Int, Long) -> Unit
+) {
     var amount by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
     var cycle by remember { mutableStateOf(2) }
+    var interval by remember { mutableStateOf(1) }
+    var endDate by remember { mutableStateOf<LocalDate?>(null) }
+    var showEnd by remember { mutableStateOf(false) }
     var catIndex by remember { mutableStateOf(0) }
+    val ctx = LocalContext.current
 
     androidx.compose.material3.AlertDialog(
-        onDismissRequest = { onDone(0, 0, 0, "") },
+        onDismissRequest = { onDone(0, 0, 0, "", 1, 0) },
         title = { Text("新增自动记账") },
         text = {
             Column {
@@ -514,7 +563,40 @@ private fun AutoAddDialog(cats: List<Category>, onDone: (Long, Long, Int, String
                 Spacer(Modifier.height(12.dp))
                 Text("周期", fontSize = 11.sp, color = C.Ink3)
                 Spacer(Modifier.height(6.dp))
-                Segmented(listOf("每天", "每周", "每月", "每年"), cycle, { cycle = it })
+                Segmented(listOf("天", "周", "月", "年"), cycle, { cycle = it })
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("间隔", fontSize = 11.sp, color = C.Ink3)
+                    Spacer(Modifier.width(12.dp))
+                    StepBtn("−") { if (interval > 1) interval-- }
+                    Text(
+                        "每 $interval ${cycleUnit(cycle)}",
+                        fontSize = 14.sp, color = C.Ink,
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    )
+                    StepBtn("+") { if (interval < 30) interval++ }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    Modifier.fillMaxWidth().clickable { showEnd = true },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("结束", fontSize = 11.sp, color = C.Ink3)
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        endDate?.let { "${it.year}-${it.monthValue}-${it.dayOfMonth}" } ?: "永不结束",
+                        fontSize = 13.sp,
+                        color = if (endDate == null) C.Ink3 else C.Ink
+                    )
+                }
+                if (endDate != null) {
+                    Text(
+                        "清除结束日期",
+                        fontSize = 11.sp,
+                        color = C.Ink3,
+                        modifier = Modifier.clickable { endDate = null }.padding(vertical = 4.dp)
+                    )
+                }
                 Spacer(Modifier.height(12.dp))
                 Text("分类", fontSize = 11.sp, color = C.Ink3)
                 Spacer(Modifier.height(6.dp))
@@ -541,14 +623,39 @@ private fun AutoAddDialog(cats: List<Category>, onDone: (Long, Long, Int, String
         confirmButton = {
             androidx.compose.material3.TextButton(onClick = {
                 val cents = ((amount.toDoubleOrNull() ?: 0.0) * 100).toLong()
-                if (cents > 0 && cats.isNotEmpty()) onDone(cents, cats[catIndex].id, cycle, note.trim())
-                else onDone(0, 0, 0, "")
+                val endMillis = endDate
+                    ?.atTime(23, 59)
+                    ?.atZone(java.time.ZoneId.systemDefault())
+                    ?.toInstant()?.toEpochMilli() ?: 0L
+                if (cents > 0 && cats.isNotEmpty()) {
+                    onDone(cents, cats[catIndex].id, cycle, note.trim(), interval, endMillis)
+                } else onDone(0, 0, 0, "", 1, 0)
             }) { Text("保存", color = C.Ink) }
         },
         dismissButton = {
-            androidx.compose.material3.TextButton(onClick = { onDone(0, 0, 0, "") }) {
+            androidx.compose.material3.TextButton(onClick = { onDone(0, 0, 0, "", 1, 0) }) {
                 Text("取消", color = C.Ink2)
             }
         }
     )
+
+    if (showEnd) {
+        val base = endDate ?: LocalDate.now()
+        android.app.DatePickerDialog(
+            ctx,
+            { _, y, m, d ->
+                endDate = LocalDate.of(y, m + 1, d)
+                showEnd = false
+            },
+            base.year, base.monthValue - 1, base.dayOfMonth
+        ).show()
+    }
+}
+
+@Composable
+private fun StepBtn(label: String, onClick: () -> Unit) {
+    Box(
+        Modifier.size(26.dp).clip(CircleShape).background(C.IconCircle).clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) { Text(label, fontSize = 15.sp, color = C.Ink) }
 }

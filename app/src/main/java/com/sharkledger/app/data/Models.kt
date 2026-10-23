@@ -74,7 +74,9 @@ data class AutoRecord(
     val dayOfWeek: Int,
     val dayOfMonth: Int,
     val nextAt: Long,
-    val enabled: Boolean
+    val enabled: Boolean,
+    val interval: Int = 1,
+    val endAt: Long = 0L
 )
 
 data class CategoryTotal(

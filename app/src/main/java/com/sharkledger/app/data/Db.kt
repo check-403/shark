@@ -11,7 +11,7 @@ class Db(context: Context) : SQLiteOpenHelper(context.applicationContext, NAME, 
 
     companion object {
         const val NAME = "sharkledger.db"
-        const val VERSION = 5
+        const val VERSION = 6
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -106,7 +106,9 @@ class Db(context: Context) : SQLiteOpenHelper(context.applicationContext, NAME, 
               day_of_week INTEGER NOT NULL DEFAULT 1,
               day_of_month INTEGER NOT NULL DEFAULT 1,
               next_at INTEGER NOT NULL DEFAULT 0,
-              enabled INTEGER NOT NULL DEFAULT 1
+              enabled INTEGER NOT NULL DEFAULT 1,
+              interval INTEGER NOT NULL DEFAULT 1,
+              end_at INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent()
         )
@@ -192,6 +194,10 @@ class Db(context: Context) : SQLiteOpenHelper(context.applicationContext, NAME, 
         }
         if (oldVersion < 5) {
             addColumnIfMissing(db, "record", "deleted_at", "INTEGER NOT NULL DEFAULT 0")
+        }
+        if (oldVersion < 6) {
+            addColumnIfMissing(db, "auto_record", "interval", "INTEGER NOT NULL DEFAULT 1")
+            addColumnIfMissing(db, "auto_record", "end_at", "INTEGER NOT NULL DEFAULT 0")
         }
     }
 
@@ -830,45 +836,36 @@ class Repo(context: Context) {
     fun autoRecords(): List<AutoRecord> {
         val list = mutableListOf<AutoRecord>()
         writable().rawQuery(
-            """SELECT id,book_id,type,amount,category_id,account_id,note,cycle,day_of_week,day_of_month,next_at,enabled
+            """SELECT id,book_id,type,amount,category_id,account_id,note,cycle,day_of_week,day_of_month,next_at,enabled,
+                      IFNULL(interval,1),IFNULL(end_at,0)
                FROM auto_record ORDER BY id""",
             null
         ).use { c ->
             while (c.moveToNext()) {
                 list += AutoRecord(
                     c.getLong(0), c.getLong(1), c.getInt(2), c.getLong(3), c.getLong(4), c.getLong(5),
-                    c.getString(6), c.getInt(7), c.getInt(8), c.getInt(9), c.getLong(10), c.getInt(11) == 1
+                    c.getString(6), c.getInt(7), c.getInt(8), c.getInt(9), c.getLong(10), c.getInt(11) == 1,
+                    c.getInt(12).coerceAtLeast(1), c.getLong(13)
                 )
             }
         }
         return list
     }
 
-    /** cycle: 0 每天 1 每周 2 每月 3 每年 */
+    /** cycle: 0 每天 1 每周 2 每月 3 每年；interval 为间隔倍数；endAt 为 0 表示不结束 */
     fun addAuto(
         bookId: Long, type: Int, amount: Long, categoryId: Long, accountId: Long,
-        note: String, cycle: Int, dayOfMonth: Int
+        note: String, cycle: Int, dayOfMonth: Int, interval: Int = 1, endAt: Long = 0L
     ) {
         val now = java.time.LocalDateTime.now()
-        val startDate = java.time.LocalDate.now().let { d ->
-            when (cycle) {
-                0 -> d
-                1 -> d.plusDays(((dayOfMonth - d.dayOfWeek.value + 7) % 7).toLong())
-                2 -> {
-                    val day = dayOfMonth.coerceAtMost(d.lengthOfMonth())
-                    if (day >= d.dayOfMonth) d.withDayOfMonth(day) else d.plusMonths(1).withDayOfMonth(
-                        day.coerceAtMost(d.plusMonths(1).lengthOfMonth())
-                    )
-                }
-                else -> d
-            }
-        }
+        val startDate = java.time.LocalDate.now()
         val next = fromLocalMillis(java.time.LocalDateTime.of(startDate, java.time.LocalTime.of(now.hour, 0)))
         writable().insert("auto_record", null, ContentValues().apply {
             put("book_id", bookId); put("type", type); put("amount", amount)
             put("category_id", categoryId); put("account_id", accountId); put("note", note)
             put("cycle", cycle); put("day_of_week", 1); put("day_of_month", dayOfMonth)
             put("next_at", next); put("enabled", 1)
+            put("interval", interval.coerceAtLeast(1)); put("end_at", endAt)
         })
         bump()
     }
@@ -883,34 +880,49 @@ class Repo(context: Context) {
         bump()
     }
 
-    /** 补齐所有到期规则，返回新建条数。 */
+    /** 补齐所有到期规则（可连续补多期），返回新建条数。到期日之后的规则自动停用。 */
     fun runDueAuto(): Int {
         val now = System.currentTimeMillis()
         var created = 0
         val due = autoRecords().filter { it.enabled && it.nextAt in 1..now }
         due.forEach { rule ->
-            writable().insert("record", null, ContentValues().apply {
-                put("book_id", rule.bookId); put("type", rule.type); put("amount", rule.amount)
-                put("category_id", rule.categoryId); put("account_id", rule.accountId)
-                put("note", rule.note); put("labels", ""); put("occurred_at", rule.nextAt)
-                put("created_at", now); put("updated_at", now); put("excluded", 0)
-            })
-            created++
-            val next = nextOccurrence(rule)
-            writable().update("auto_record", ContentValues().apply { put("next_at", next) }, "id=?", arrayOf(rule.id.toString()))
+            var cursor = rule.nextAt
+            var guard = 0
+            while (cursor in 1..now && guard < 366) {
+                if (rule.endAt > 0 && cursor > rule.endAt) break
+                writable().insert("record", null, ContentValues().apply {
+                    put("book_id", rule.bookId); put("type", rule.type); put("amount", rule.amount)
+                    put("category_id", rule.categoryId); put("account_id", rule.accountId)
+                    put("note", rule.note); put("labels", ""); put("occurred_at", cursor)
+                    put("created_at", now); put("updated_at", now); put("excluded", 0)
+                })
+                created++
+                cursor = nextOccurrence(rule, cursor)
+                guard++
+            }
+            val stopped = rule.endAt in 1 until cursor
+            writable().update(
+                "auto_record",
+                ContentValues().apply {
+                    put("next_at", cursor)
+                    if (stopped) put("enabled", 0)
+                },
+                "id=?", arrayOf(rule.id.toString())
+            )
         }
         if (created > 0) bump()
         return created
     }
 
-    private fun nextOccurrence(rule: AutoRecord): Long {
+    private fun nextOccurrence(rule: AutoRecord, fromAt: Long): Long {
         val zone = java.time.ZoneId.systemDefault()
-        val dt = java.time.Instant.ofEpochMilli(rule.nextAt).atZone(zone).toLocalDateTime()
+        val dt = java.time.Instant.ofEpochMilli(fromAt).atZone(zone).toLocalDateTime()
+        val n = rule.interval.coerceAtLeast(1).toLong()
         val next = when (rule.cycle) {
-            0 -> dt.plusDays(1)
-            1 -> dt.plusWeeks(1)
-            2 -> dt.plusMonths(1)
-            else -> dt.plusYears(1)
+            0 -> dt.plusDays(n)
+            1 -> dt.plusWeeks(n)
+            2 -> dt.plusMonths(n)
+            else -> dt.plusYears(n)
         }
         return next.atZone(zone).toInstant().toEpochMilli()
     }
