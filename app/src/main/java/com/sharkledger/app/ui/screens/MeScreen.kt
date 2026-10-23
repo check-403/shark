@@ -23,6 +23,7 @@ import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Class
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Label
 import androidx.compose.material.icons.outlined.MenuBook
@@ -57,7 +58,8 @@ fun MeScreen(
     onOpenBudget: () -> Unit,
     onOpenAuto: () -> Unit,
     onOpenYearBill: () -> Unit,
-    onOpenTemplates: () -> Unit
+    onOpenTemplates: () -> Unit,
+    onOpenTrash: () -> Unit
 ) {
     val repo = LocalRepo.current
     val context = LocalContext.current
@@ -117,6 +119,8 @@ fun MeScreen(
                 ListRow("自动记账", Icons.Outlined.Sync, onOpenAuto)
                 HLine()
                 ListRow("记账模板", Icons.Outlined.Bolt, onOpenTemplates)
+                HLine()
+                ListRow("回收站", Icons.Outlined.DeleteOutline, onOpenTrash)
                 HLine()
                 ListRow("年度账单", Icons.Outlined.Description, onOpenYearBill)
             }

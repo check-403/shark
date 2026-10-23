@@ -73,6 +73,7 @@ import com.sharkledger.app.ui.screens.SearchScreen
 import com.sharkledger.app.ui.screens.SecurityScreen
 import com.sharkledger.app.ui.screens.SettingsScreen
 import com.sharkledger.app.ui.screens.TemplatesScreen
+import com.sharkledger.app.ui.screens.TrashScreen
 import com.sharkledger.app.ui.screens.YearBillScreen
 
 class MainActivity : FragmentActivity() {
@@ -205,7 +206,8 @@ fun AppRoot() {
                         onOpenBudget = { nav.navigate("budget") },
                         onOpenAuto = { nav.navigate("auto") },
                         onOpenYearBill = { nav.navigate("yearbill") },
-                        onOpenTemplates = { nav.navigate("templates") }
+                        onOpenTemplates = { nav.navigate("templates") },
+                        onOpenTrash = { nav.navigate("trash") }
                     )
                 }
                 composable(
@@ -225,6 +227,7 @@ fun AppRoot() {
                 composable("accounts") { AccountsScreen(onBack = { nav.popBackStack() }) }
                 composable("labels") { LabelsScreen(onBack = { nav.popBackStack() }) }
                 composable("templates") { TemplatesScreen(onBack = { nav.popBackStack() }) }
+                composable("trash") { TrashScreen(onBack = { nav.popBackStack() }) }
                 composable("settings") {
                     SettingsScreen(
                         onBack = { nav.popBackStack() },

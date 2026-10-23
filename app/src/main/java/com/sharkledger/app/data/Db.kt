@@ -11,7 +11,7 @@ class Db(context: Context) : SQLiteOpenHelper(context.applicationContext, NAME, 
 
     companion object {
         const val NAME = "sharkledger.db"
-        const val VERSION = 4
+        const val VERSION = 5
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -66,7 +66,8 @@ class Db(context: Context) : SQLiteOpenHelper(context.applicationContext, NAME, 
               occurred_at INTEGER NOT NULL,
               created_at INTEGER NOT NULL,
               updated_at INTEGER NOT NULL,
-              excluded INTEGER NOT NULL DEFAULT 0
+              excluded INTEGER NOT NULL DEFAULT 0,
+              deleted_at INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent()
         )
@@ -188,6 +189,9 @@ class Db(context: Context) : SQLiteOpenHelper(context.applicationContext, NAME, 
             addColumnIfMissing(db, "template", "use_count", "INTEGER NOT NULL DEFAULT 0")
             addColumnIfMissing(db, "template", "used_at", "INTEGER NOT NULL DEFAULT 0")
             addColumnIfMissing(db, "template", "created_at", "INTEGER NOT NULL DEFAULT 0")
+        }
+        if (oldVersion < 5) {
+            addColumnIfMissing(db, "record", "deleted_at", "INTEGER NOT NULL DEFAULT 0")
         }
     }
 
@@ -396,12 +400,12 @@ class Repo(context: Context) {
 
     fun recordsBetween(bookId: Long, from: Long, to: Long): List<RecordItem> =
         mapRecords(
-            "$recordSelect WHERE r.book_id=? AND r.occurred_at>=? AND r.occurred_at<? ORDER BY r.occurred_at DESC, r.id DESC",
+            "$recordSelect WHERE r.deleted_at=0 AND r.book_id=? AND r.occurred_at>=? AND r.occurred_at<? ORDER BY r.occurred_at DESC, r.id DESC",
             arrayOf(bookId.toString(), from.toString(), to.toString())
         )
 
     fun recordById(id: Long): RecordItem? =
-        mapRecords("$recordSelect WHERE r.id=?", arrayOf(id.toString())).firstOrNull()
+        mapRecords("$recordSelect WHERE r.id=? AND r.deleted_at=0", arrayOf(id.toString())).firstOrNull()
 
     fun search(
         bookId: Long,
@@ -412,7 +416,7 @@ class Repo(context: Context) {
         to: Long?,
         labelId: Long? = null
     ): List<RecordItem> {
-        val sb = StringBuilder("$recordSelect WHERE r.book_id=?")
+        val sb = StringBuilder("$recordSelect WHERE r.book_id=? AND r.deleted_at=0")
         val args = mutableListOf(bookId.toString())
         if (keyword.isNotBlank()) {
             sb.append(" AND (r.note LIKE ? OR c.name LIKE ?)")
@@ -441,7 +445,7 @@ class Repo(context: Context) {
         var untagged = 0L
         writable().rawQuery(
             """SELECT IFNULL(labels,''), SUM(amount) FROM record
-               WHERE book_id=? AND type=? AND occurred_at>=? AND occurred_at<? AND excluded=0
+               WHERE book_id=? AND type=? AND occurred_at>=? AND occurred_at<? AND excluded=0 AND deleted_at=0
                GROUP BY labels""",
             arrayOf(bookId.toString(), type.toString(), from.toString(), to.toString())
         ).use { c ->
@@ -466,7 +470,7 @@ class Repo(context: Context) {
         writable().rawQuery(
             """SELECT IFNULL(SUM(CASE WHEN type=1 THEN amount ELSE 0 END),0),
                       IFNULL(SUM(CASE WHEN type=0 THEN amount ELSE 0 END),0)
-               FROM record WHERE book_id=? AND occurred_at>=? AND occurred_at<? AND excluded=0""",
+               FROM record WHERE book_id=? AND occurred_at>=? AND occurred_at<? AND excluded=0 AND deleted_at=0""",
             arrayOf(bookId.toString(), from.toString(), to.toString())
         ).use { c ->
             return if (c.moveToFirst()) MonthSummary(c.getLong(0), c.getLong(1)) else MonthSummary(0, 0)
@@ -478,7 +482,7 @@ class Repo(context: Context) {
         writable().rawQuery(
             """SELECT r.category_id, IFNULL(c.name,'未分类'), IFNULL(c.icon,'other'), SUM(r.amount) t
                FROM record r LEFT JOIN category c ON c.id=r.category_id
-               WHERE r.book_id=? AND r.type=? AND r.occurred_at>=? AND r.occurred_at<? AND r.excluded=0
+               WHERE r.book_id=? AND r.type=? AND r.occurred_at>=? AND r.occurred_at<? AND r.excluded=0 AND r.deleted_at=0
                GROUP BY r.category_id ORDER BY t DESC""",
             arrayOf(bookId.toString(), type.toString(), from.toString(), to.toString())
         ).use { c ->
@@ -505,12 +509,13 @@ class Repo(context: Context) {
         return list.sortedByDescending { it.over }
     }
 
-    fun dayTotals(bookId: Long, from: Long, to: Long): List<DayTotal> {        val list = mutableListOf<DayTotal>()
+    fun dayTotals(bookId: Long, from: Long, to: Long): List<DayTotal> {
+        val list = mutableListOf<DayTotal>()
         writable().rawQuery(
             """SELECT CAST(strftime('%d', r.occurred_at/1000, 'unixepoch', 'localtime') AS INTEGER) d,
                       IFNULL(SUM(CASE WHEN type=1 THEN amount ELSE 0 END),0),
                       IFNULL(SUM(CASE WHEN type=0 THEN amount ELSE 0 END),0)
-               FROM record r WHERE r.book_id=? AND r.occurred_at>=? AND r.occurred_at<?
+               FROM record r WHERE r.book_id=? AND r.occurred_at>=? AND r.occurred_at<? AND r.deleted_at=0
                GROUP BY d ORDER BY d""",
             arrayOf(bookId.toString(), from.toString(), to.toString())
         ).use { c ->
@@ -523,7 +528,7 @@ class Repo(context: Context) {
     fun trend(bookId: Long, from: Long, to: Long, type: Int, buckets: Int, stepMillis: Long): List<Long> {
         val arr = LongArray(buckets)
         writable().rawQuery(
-            "SELECT occurred_at, amount FROM record WHERE book_id=? AND type=? AND occurred_at>=? AND occurred_at<? AND excluded=0",
+            "SELECT occurred_at, amount FROM record WHERE book_id=? AND type=? AND occurred_at>=? AND occurred_at<? AND excluded=0 AND deleted_at=0",
             arrayOf(bookId.toString(), type.toString(), from.toString(), to.toString())
         ).use { c ->
             while (c.moveToNext()) {
@@ -539,9 +544,10 @@ class Repo(context: Context) {
         val map = HashMap<Long, Long>()
         writable().rawQuery(
             """SELECT account_id, SUM(delta) FROM (
-                 SELECT account_id, CASE WHEN type=1 THEN amount ELSE -amount END AS delta FROM record WHERE type IN (0,1)
-                 UNION ALL SELECT account_id, -amount FROM record WHERE type=2
-                 UNION ALL SELECT to_account_id, amount FROM record WHERE type=2 AND to_account_id>0
+                 SELECT account_id, CASE WHEN type=1 THEN amount ELSE -amount END AS delta
+                   FROM record WHERE type IN (0,1) AND deleted_at=0
+                 UNION ALL SELECT account_id, -amount FROM record WHERE type=2 AND deleted_at=0
+                 UNION ALL SELECT to_account_id, amount FROM record WHERE type=2 AND to_account_id>0 AND deleted_at=0
                ) GROUP BY account_id""",
             null
         ).use { c ->
@@ -584,10 +590,39 @@ class Repo(context: Context) {
         bump()
     }
 
+    /** 软删除：进回收站，可恢复。 */
     fun deleteRecord(id: Long) {
+        val now = System.currentTimeMillis()
+        writable().update(
+            "record",
+            ContentValues().apply { put("deleted_at", now); put("updated_at", now) },
+            "id=?", arrayOf(id.toString())
+        )
+        bump()
+    }
+
+    fun deletedRecords(bookId: Long): List<RecordItem> = mapRecords(
+        "$recordSelect WHERE r.book_id=? AND r.deleted_at>0 ORDER BY r.deleted_at DESC",
+        arrayOf(bookId.toString())
+    )
+
+    fun restoreRecord(id: Long) {
+        writable().update(
+            "record",
+            ContentValues().apply { put("deleted_at", 0); put("updated_at", System.currentTimeMillis()) },
+            "id=?", arrayOf(id.toString())
+        )
+        bump()
+    }
+
+    /** 彻底删除，不可恢复。 */
+    fun purgeRecord(id: Long) {
         writable().delete("record", "id=?", arrayOf(id.toString()))
         bump()
     }
+
+    fun purgeAllDeleted(bookId: Long): Int =
+        writable().delete("record", "book_id=? AND deleted_at>0", arrayOf(bookId.toString()))
 
     fun addCategory(name: String, icon: String, type: Int) {
         val maxSort = writable().rawQuery("SELECT IFNULL(MAX(sort),0) FROM category WHERE type=$type", null).use {
@@ -600,7 +635,7 @@ class Repo(context: Context) {
     }
 
     fun categoryRecordCount(id: Long): Int =
-        writable().rawQuery("SELECT COUNT(*) FROM record WHERE category_id=?", arrayOf(id.toString())).use {
+        writable().rawQuery("SELECT COUNT(*) FROM record WHERE category_id=? AND deleted_at=0", arrayOf(id.toString())).use {
             if (it.moveToFirst()) it.getInt(0) else 0
         }
 
@@ -770,18 +805,18 @@ class Repo(context: Context) {
 
     /** 有记录的最早时间 */
     fun firstRecordAt(bookId: Long): Long? =
-        writable().rawQuery("SELECT MIN(occurred_at) FROM record WHERE book_id=?", arrayOf(bookId.toString())).use {
+        writable().rawQuery("SELECT MIN(occurred_at) FROM record WHERE book_id=? AND deleted_at=0", arrayOf(bookId.toString())).use {
             if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null
         }
 
     fun recordCount(bookId: Long): Int =
-        writable().rawQuery("SELECT COUNT(*) FROM record WHERE book_id=?", arrayOf(bookId.toString())).use {
+        writable().rawQuery("SELECT COUNT(*) FROM record WHERE book_id=? AND deleted_at=0", arrayOf(bookId.toString())).use {
             if (it.moveToFirst()) it.getInt(0) else 0
         }
 
     fun activeDayCount(bookId: Long): Int =
         writable().rawQuery(
-            "SELECT COUNT(DISTINCT strftime('%Y-%m-%d', occurred_at/1000, 'unixepoch', 'localtime')) FROM record WHERE book_id=?",
+            "SELECT COUNT(DISTINCT strftime('%Y-%m-%d', occurred_at/1000, 'unixepoch', 'localtime')) FROM record WHERE book_id=? AND deleted_at=0",
             arrayOf(bookId.toString())
         ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
 

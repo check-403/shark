@@ -37,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,11 +52,13 @@ import com.sharkledger.app.data.BudgetOver
 import com.sharkledger.app.data.MonthSummary
 import com.sharkledger.app.data.RecType
 import com.sharkledger.app.data.RecordItem
+import com.sharkledger.app.data.ShareImage
 import com.sharkledger.app.ui.C
 import com.sharkledger.app.ui.LocalRepo
 import com.sharkledger.app.ui.CategoryBadge
 import com.sharkledger.app.ui.EmptyView
 import com.sharkledger.app.ui.MonthPickerDialog
+import com.sharkledger.app.ui.RecordCard
 import com.sharkledger.app.ui.dayTitle
 import com.sharkledger.app.ui.money
 import com.sharkledger.app.ui.monthKey
@@ -65,6 +68,11 @@ import com.sharkledger.app.ui.rememberData
 import com.sharkledger.app.ui.timeText
 import com.sharkledger.app.ui.toLocal
 import java.time.YearMonth
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun RecordsScreen(
@@ -103,6 +111,27 @@ fun RecordsScreen(
         else {
             val (from, to) = monthRange(ym)
             repo.budgetOvers(bookId, from, to, monthKey(ym))
+        }
+    }
+
+    val scope = rememberCoroutineScope()
+    var sharingId by remember { mutableStateOf<Long?>(null) }
+    var shareMsg by remember { mutableStateOf<String?>(null) }
+
+    fun shareRecord(r: RecordItem) {
+        if (sharingId != null) return
+        sharingId = r.id
+        scope.launch {
+            val uri = withContext(Dispatchers.IO) {
+                runCatching {
+                    val names = parseIdList(r.labels).mapNotNull { labelMap[it] }
+                    val bmp = RecordCard.render(r, bookName, names)
+                    val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
+                    ShareImage.save(context, "sharkledger-record-$stamp.png", bmp)
+                }.getOrNull()
+            }
+            sharingId = null
+            if (uri == null) shareMsg = "生成分享图失败，请重试" else ShareImage.share(context, uri)
         }
     }
 
@@ -222,7 +251,9 @@ fun RecordsScreen(
                             labelMap = labelMap,
                             onEdit = { onEdit(record.id) },
                             onDelete = { pendingDelete = record },
-                            onSaveTemplate = { pendingTemplate = record }
+                            onSaveTemplate = { pendingTemplate = record },
+                            onShare = { shareRecord(record) },
+                            sharing = sharingId == record.id
                         )
                     }
                 }
@@ -236,6 +267,17 @@ fun RecordsScreen(
             current = ym,
             onDismiss = { pickMonth = false },
             onPick = { ym = it; pickMonth = false }
+        )
+    }
+
+    shareMsg?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { shareMsg = null },
+            title = { Text("提示") },
+            text = { Text(msg, fontSize = 13.sp, color = C.Ink2) },
+            confirmButton = {
+                TextButton(onClick = { shareMsg = null }) { Text("好", color = C.Ink) }
+            }
         )
     }
 
@@ -367,7 +409,9 @@ private fun RecordRow(
     labelMap: Map<Long, String>,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
-    onSaveTemplate: () -> Unit
+    onSaveTemplate: () -> Unit,
+    onShare: () -> Unit,
+    sharing: Boolean
 ) {
     var expanded by remember { mutableStateOf(false) }
     val tags = remember(record.labels, labelMap) {
@@ -444,6 +488,7 @@ private fun RecordRow(
             ) {
                 ActionChip("删除") { onDelete() }
                 ActionChip("编辑") { onEdit() }
+                if (!sharing) ActionChip("分享") { onShare() }
                 if (record.type != RecType.TRANSFER) ActionChip("存为模板") { onSaveTemplate() }
             }
         }

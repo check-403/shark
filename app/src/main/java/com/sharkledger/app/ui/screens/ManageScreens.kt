@@ -48,6 +48,7 @@ import com.sharkledger.app.data.Book
 import com.sharkledger.app.data.Category
 import com.sharkledger.app.data.LabelItem
 import com.sharkledger.app.data.RecType
+import com.sharkledger.app.data.RecordItem
 import com.sharkledger.app.data.RecordTemplate
 import com.sharkledger.app.ui.C
 import com.sharkledger.app.ui.CategoryBadge
@@ -56,9 +57,11 @@ import com.sharkledger.app.ui.Ico
 import com.sharkledger.app.ui.LocalRepo
 import com.sharkledger.app.ui.Segmented
 import com.sharkledger.app.ui.SubPageBar
+import com.sharkledger.app.ui.dayTitle
 import com.sharkledger.app.ui.money
 import com.sharkledger.app.ui.parseAmountToCents
 import com.sharkledger.app.ui.rememberData
+import com.sharkledger.app.ui.toLocal
 
 @Composable
 private fun SimpleBar(title: String, onBack: () -> Unit, action: (@Composable () -> Unit)? = null) {
@@ -133,6 +136,92 @@ fun BooksScreen(onBack: () -> Unit) {
             if (name.isNotBlank()) repo.renameBook(b.id, name)
             editing = null
         }
+    }
+}
+
+/* ---------------- 回收站 ---------------- */
+
+@Composable
+fun TrashScreen(onBack: () -> Unit) {
+    val repo = LocalRepo.current
+    val bookId = rememberData(initial = 0L) { repo.defaultBookId() }
+    val items = rememberData(bookId, initial = emptyList<RecordItem>()) { repo.deletedRecords(bookId) }
+    var clearAll by remember { mutableStateOf(false) }
+
+    Column(Modifier.fillMaxSize().background(C.Bg)) {
+        SimpleBar("回收站", onBack) {
+            if (items.isNotEmpty()) {
+                Box(
+                    Modifier.height(40.dp).clip(RoundedCornerShape(20.dp))
+                        .clickable { clearAll = true }.padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) { Text("清空", fontSize = 13.sp, color = C.Ink) }
+            }
+        }
+        if (items.isEmpty()) {
+            Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+                Text(
+                    "回收站是空的。\n删除的记录会先放在这里，随时能恢复。",
+                    fontSize = 12.sp,
+                    color = C.Ink3
+                )
+            }
+        } else {
+            LazyColumn(Modifier.fillMaxSize().padding(12.dp)) {
+                items(items, key = { it.id }) { r ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                            .clip(RoundedCornerShape(14.dp)).background(Color.White)
+                            .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CategoryBadge(
+                            if (r.type == RecType.TRANSFER) "transfer" else r.categoryIcon,
+                            size = 34
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                if (r.type == RecType.TRANSFER) "转账" else r.categoryName,
+                                fontSize = 14.sp, color = C.Ink
+                            )
+                            Text(
+                                "${money(r.amount)} · ${dayTitle(toLocal(r.occurredAt).toLocalDate())}",
+                                fontSize = 11.sp, color = C.Ink3
+                            )
+                        }
+                        Text(
+                            "恢复",
+                            fontSize = 12.sp,
+                            color = C.BrandInk,
+                            modifier = Modifier.clickable { repo.restoreRecord(r.id) }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                        Icon(
+                            Icons.Outlined.Delete, "彻底删除", Modifier.size(18.dp)
+                                .clickable { repo.purgeRecord(r.id) }, tint = C.Ink3
+                        )
+                        Spacer(Modifier.width(6.dp))
+                    }
+                }
+            }
+        }
+    }
+
+    if (clearAll) {
+        AlertDialog(
+            onDismissRequest = { clearAll = false },
+            title = { Text("清空回收站") },
+            text = { Text("这 ${items.size} 条记录将被彻底删除，无法恢复。", fontSize = 13.sp, color = C.Ink2) },
+            confirmButton = {
+                TextButton(onClick = { repo.purgeAllDeleted(bookId); clearAll = false }) {
+                    Text("清空", color = C.Danger)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { clearAll = false }) { Text("取消", color = C.Ink2) }
+            }
+        )
     }
 }
 
