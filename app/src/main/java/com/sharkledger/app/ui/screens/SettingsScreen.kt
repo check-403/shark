@@ -109,7 +109,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSecurity: () -> Unit) {
 
             GroupTitle("安全")
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White)) {
-                SettingRow("安全锁（手势 / 指纹）") { onOpenSecurity() }
+                SettingRow("安全锁（PIN / 手势 / 指纹）") { onOpenSecurity() }
             }
 
             Spacer(Modifier.height(16.dp))

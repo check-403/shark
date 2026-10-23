@@ -143,7 +143,7 @@ class MainActivity : FragmentActivity() {
                 BiometricPrompt.PromptInfo.Builder()
                     .setTitle("解锁鲨鱼账本")
                     .setSubtitle("使用已录入的指纹")
-                    .setNegativeButtonText("改用手势")
+                    .setNegativeButtonText("使用密码解锁")
                     .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK)
                     .build()
             )

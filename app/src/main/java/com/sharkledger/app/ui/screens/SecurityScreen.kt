@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Gesture
 import androidx.compose.material.icons.outlined.Fingerprint
+import androidx.compose.material.icons.outlined.Password
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -45,7 +46,9 @@ fun SecurityScreen(onBack: () -> Unit) {
     var enabled by remember { mutableStateOf(Security.isEnabled(context)) }
     var biometric by remember { mutableStateOf(Security.isBiometric(context)) }
     var hasPattern by remember { mutableStateOf(Security.hasPattern(context)) }
+    var hasPin by remember { mutableStateOf(Security.hasPin(context)) }
     var setupPattern by remember { mutableStateOf(false) }
+    var setupPin by remember { mutableStateOf(false) }
     var hint by remember { mutableStateOf<String?>(null) }
 
     val biometricSupported = remember {
@@ -79,11 +82,12 @@ fun SecurityScreen(onBack: () -> Unit) {
                         checked = enabled,
                         onCheckedChange = { on ->
                             if (on) {
-                                if (Security.hasPattern(context)) {
+                                if (Security.hasPattern(context) || Security.hasPin(context)) {
                                     Security.setEnabled(context, true)
                                     enabled = true
                                 } else {
-                                    setupPattern = true
+                                    // 什么凭据都没有：先设 PIN
+                                    setupPin = true
                                 }
                             } else {
                                 Security.setEnabled(context, false)
@@ -100,9 +104,7 @@ fun SecurityScreen(onBack: () -> Unit) {
 
                 Row(
                     Modifier.fillMaxWidth()
-                        .clickable(enabled = enabled) {
-                            if (Security.hasPattern(context)) setupPattern = true
-                        }
+                        .clickable { setupPattern = true }
                         .padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -120,6 +122,41 @@ fun SecurityScreen(onBack: () -> Unit) {
                     )
                     Text(
                         if (hasPattern) "已设置，点击重设" else "未设置",
+                        fontSize = 12.sp,
+                        color = C.Ink3
+                    )
+                    Icon(Icons.Outlined.ChevronRight, null, Modifier.size(17.dp), tint = C.Ink3)
+                }
+
+                HLine()
+
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clickable { setupPin = true }
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Outlined.Password, null,
+                        Modifier.size(19.dp),
+                        tint = if (enabled) C.Ink else C.Ink3
+                    )
+                    Spacer(Modifier.size(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "PIN 码",
+                            fontSize = 14.sp,
+                            color = if (enabled) C.Ink else C.Ink3
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            if (hasPin) "${Security.pinLength(context)} 位数字" else "4 到 6 位数字",
+                            fontSize = 11.sp,
+                            color = C.Ink3
+                        )
+                    }
+                    Text(
+                        if (hasPin) "已设置，点击修改" else "未设置",
                         fontSize = 12.sp,
                         color = C.Ink3
                     )
@@ -154,7 +191,7 @@ fun SecurityScreen(onBack: () -> Unit) {
                         onCheckedChange = { on ->
                             Security.setBiometric(context, on)
                             biometric = on
-                            if (on) hint = "解锁页会优先弹出指纹，失败可改用手势"
+                            if (on) hint = "解锁页会优先弹出指纹，失败可改用手势或 PIN"
                         },
                         enabled = enabled && biometricSupported,
                         colors = SwitchDefaults.colors(checkedTrackColor = C.Brand)
@@ -164,7 +201,7 @@ fun SecurityScreen(onBack: () -> Unit) {
 
             Spacer(Modifier.height(14.dp))
             Text(
-                hint ?: "提示：手势顺序会以 SHA-256 哈希存储，应用无法还原你的原始轨迹。",
+                hint ?: "提示：手势与 PIN 均以 SHA-256 哈希存储，应用无法还原原始内容。",
                 fontSize = 11.sp,
                 color = C.Ink3,
                 modifier = Modifier.padding(horizontal = 6.dp)
@@ -181,5 +218,33 @@ fun SecurityScreen(onBack: () -> Unit) {
             setupPattern = false
             hint = "手势密码已保存"
         }
+    }
+
+    if (setupPin) {
+        PinSetupDialog(
+            hasExisting = hasPin,
+            onDismiss = { setupPin = false },
+            onDone = { code ->
+                Security.setPin(context, code)
+                Security.setEnabled(context, true)
+                hasPin = true
+                enabled = true
+                setupPin = false
+                hint = "PIN 码已保存"
+            },
+            onRemove = {
+                Security.clearPin(context)
+                hasPin = false
+                setupPin = false
+                if (Security.hasPattern(context)) {
+                    hint = "PIN 码已移除"
+                } else {
+                    // PIN 和手势都没了，锁开着也没法解锁，直接关闭
+                    Security.setEnabled(context, false)
+                    enabled = false
+                    hint = "PIN 码已移除，没有剩余解锁方式，安全锁已关闭"
+                }
+            }
+        )
     }
 }

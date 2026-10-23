@@ -2,10 +2,12 @@ package com.sharkledger.app.ui.screens
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Backspace
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.Icon
@@ -154,7 +157,77 @@ private fun cellAt(pos: Offset, size: Size): Int? {
     return if (hypot(pos.x - cx, pos.y - cy) <= step * 0.36f) r * 3 + c else null
 }
 
-/** 解锁全屏遮罩。 */
+/** iOS 风格 PIN 输入：圆点回显 + 3x4 数字键盘，输满自动回调。 */
+@Composable
+fun PinLock(
+    modifier: Modifier = Modifier,
+    pinLength: Int,
+    resetKey: Int = 0,
+    onDone: (String) -> Unit
+) {
+    val entered = remember { mutableStateListOf<Char>() }
+
+    LaunchedEffect(resetKey) { entered.clear() }
+
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(horizontalArrangement = Arrangement.spacedBy(15.dp)) {
+            repeat(pinLength) { i ->
+                Box(
+                    Modifier.size(13.dp).clip(CircleShape)
+                        .background(if (i < entered.size) C.Ink else Color(0xFFE3E3EA))
+                )
+            }
+        }
+
+        Spacer(Modifier.height(20.dp))
+
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            listOf(
+                listOf("1", "2", "3"),
+                listOf("4", "5", "6"),
+                listOf("7", "8", "9"),
+                listOf("", "0", "⌫")
+            ).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(26.dp)) {
+                    row.forEach { key ->
+                        val enabled = key.isNotEmpty()
+                        Box(
+                            Modifier.size(64.dp)
+                                .clip(CircleShape)
+                                .background(if (enabled) Color.White else Color.Transparent)
+                                .clickable(enabled = enabled) {
+                                    when {
+                                        key == "⌫" ->
+                                            if (entered.isNotEmpty()) entered.removeAt(entered.size - 1)
+                                        entered.size < pinLength -> {
+                                            entered.add(key[0])
+                                            if (entered.size == pinLength) {
+                                                onDone(entered.joinToString(""))
+                                            }
+                                        }
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            when {
+                                key == "⌫" -> Icon(
+                                    Icons.AutoMirrored.Outlined.Backspace, "删除",
+                                    Modifier.size(22.dp), tint = C.Ink
+                                )
+                                key.isNotEmpty() -> Text(
+                                    key, fontSize = 24.sp,
+                                    fontWeight = FontWeight.Normal, color = C.Ink
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 解锁全屏遮罩：PIN 与手势并行，底部互切。 */
 @Composable
 fun LockOverlay(
     biometricEnabled: Boolean,
@@ -162,8 +235,10 @@ fun LockOverlay(
     onRequestBiometric: () -> Unit
 ) {
     val context = LocalContext.current
+    var mode by remember { mutableStateOf(if (Security.hasPin(context)) "pin" else "pattern") }
     var error by remember { mutableStateOf<String?>(null) }
     var resetKey by remember { mutableStateOf(0) }
+    val canSwitch = Security.hasPin(context) && Security.hasPattern(context)
 
     Box(Modifier.fillMaxSize().background(Color.White), contentAlignment = Alignment.Center) {
         Column(
@@ -180,22 +255,33 @@ fun LockOverlay(
             Text("鲨鱼账本", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = C.Ink)
             Spacer(Modifier.height(6.dp))
             Text(
-                "绘制手势密码解锁",
+                if (mode == "pin") "输入密码解锁" else "绘制手势密码解锁",
                 fontSize = 12.sp,
                 color = C.Ink3,
                 textAlign = TextAlign.Center
             )
             Spacer(Modifier.height(26.dp))
 
-            PatternLock(
-                modifier = Modifier.fillMaxWidth(0.82f),
-                resetKey = resetKey
-            ) { seq ->
-                if (Security.verifyPattern(context, seq)) {
-                    onUnlocked()
-                } else {
-                    error = "手势不正确，请重试"
-                    resetKey++
+            if (mode == "pin") {
+                PinLock(pinLength = Security.pinLength(context), resetKey = resetKey) { code ->
+                    if (Security.verifyPin(context, code)) {
+                        onUnlocked()
+                    } else {
+                        error = "密码不正确，请重试"
+                        resetKey++
+                    }
+                }
+            } else {
+                PatternLock(
+                    modifier = Modifier.fillMaxWidth(0.82f),
+                    resetKey = resetKey
+                ) { seq ->
+                    if (Security.verifyPattern(context, seq)) {
+                        onUnlocked()
+                    } else {
+                        error = "手势不正确，请重试"
+                        resetKey++
+                    }
                 }
             }
 
@@ -207,20 +293,123 @@ fun LockOverlay(
             )
 
             if (biometricEnabled) {
-                Spacer(Modifier.height(10.dp))
-                Column(
-                    Modifier.clip(RoundedCornerShape(12.dp)).padding(8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    TextButton(onClick = onRequestBiometric) {
-                        Icon(
-                            Icons.Outlined.Fingerprint, null,
-                            Modifier.size(20.dp), tint = C.Ink
+                Spacer(Modifier.height(6.dp))
+                TextButton(onClick = onRequestBiometric) {
+                    Icon(
+                        Icons.Outlined.Fingerprint, null,
+                        Modifier.size(20.dp), tint = C.Ink
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("使用指纹解锁", color = C.Ink, fontSize = 13.sp)
+                }
+            }
+
+            if (canSwitch) {
+                TextButton(onClick = {
+                    mode = if (mode == "pin") "pattern" else "pin"
+                    error = null
+                    resetKey++
+                }) {
+                    Text(
+                        if (mode == "pin") "使用手势解锁" else "使用 PIN 解锁",
+                        color = C.Ink2, fontSize = 13.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 设置 PIN 码：先选位数，输入两次一致才生效；已设置时提供移除。 */
+@Composable
+fun PinSetupDialog(
+    hasExisting: Boolean,
+    onDismiss: () -> Unit,
+    onDone: (String) -> Unit,
+    onRemove: () -> Unit
+) {
+    var first by remember { mutableStateOf<String?>(null) }
+    var len by remember { mutableStateOf(6) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var resetKey by remember { mutableStateOf(0) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Column(
+            Modifier.fillMaxWidth(0.88f).clip(RoundedCornerShape(20.dp)).background(Color.White)
+                .padding(vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                if (first == null) "设置 PIN 码" else "再次输入确认",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = C.Ink
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                if (first == null) "输入 $len 位数字" else "请重复上一次的密码",
+                fontSize = 12.sp,
+                color = C.Ink3
+            )
+            Spacer(Modifier.height(12.dp))
+
+            if (first == null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    listOf(4, 6).forEach { n ->
+                        val selected = len == n
+                        Text(
+                            "$n 位",
+                            fontSize = 12.sp,
+                            color = if (selected) Color.White else C.Ink2,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(if (selected) C.Brand else C.Bg)
+                                .clickable {
+                                    if (len != n) {
+                                        len = n
+                                        resetKey++
+                                    }
+                                }
+                                .padding(horizontal = 14.dp, vertical = 6.dp)
                         )
-                        Spacer(Modifier.width(8.dp))
-                        Text("使用指纹解锁", color = C.Ink, fontSize = 13.sp)
                     }
                 }
+                Spacer(Modifier.height(10.dp))
+            } else {
+                Spacer(Modifier.height(32.dp))
+            }
+
+            PinLock(pinLength = first?.length ?: len, resetKey = resetKey) { code ->
+                if (first == null) {
+                    first = code
+                    error = null
+                    resetKey++ // 清空键盘，进入确认输入
+                } else if (first == code) {
+                    onDone(code)
+                } else {
+                    error = "两次输入不一致，请重新设置"
+                    first = null
+                    resetKey++
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            Text(
+                error ?: " ",
+                fontSize = 12.sp,
+                color = if (error != null) C.Danger else Color.Transparent,
+                textAlign = TextAlign.Center
+            )
+            Row {
+                if (hasExisting) {
+                    TextButton(onClick = onRemove) {
+                        Text("移除 PIN 码", color = C.Danger, fontSize = 13.sp)
+                    }
+                }
+                TextButton(onClick = onDismiss) { Text("取消", color = C.Ink2, fontSize = 13.sp) }
             }
         }
     }
