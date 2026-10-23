@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.AlertDialog
@@ -340,6 +341,7 @@ fun CategoriesScreen(onBack: () -> Unit) {
     val repo = LocalRepo.current
     var type by remember { mutableStateOf(RecType.EXPENSE) }
     val cats = rememberData(type, initial = emptyList<Category>()) { repo.categories(type) }
+    val accounts = rememberData(initial = emptyList<Account>()) { repo.accounts() }
     val roots = remember(cats) { cats.filter { it.parentId == 0L } }
     val childrenOf = remember(cats) { cats.groupBy { it.parentId } }
     var editing by remember { mutableStateOf<Category?>(null) }
@@ -360,7 +362,7 @@ fun CategoriesScreen(onBack: () -> Unit) {
                 type = if (it == 0) RecType.EXPENSE else RecType.INCOME
             })
             Spacer(Modifier.height(8.dp))
-            Text("点分类可编辑；带子类的可进入管理子分类", fontSize = 10.sp, color = C.Ink3)
+            Text("点分类可编辑名称、图标与默认账户；有子类的进去管理子分类", fontSize = 10.sp, color = C.Ink3)
         }
         LazyVerticalGrid(
             columns = GridCells.Fixed(4),
@@ -437,13 +439,17 @@ fun CategoriesScreen(onBack: () -> Unit) {
     editing?.let { cat ->
         CategoryEditDialog(
             cat = cat,
+            accounts = accounts,
             onDelete = { editing = null; pendingDeleteCat = cat },
             onAddChild = if (cat.parentId == 0L) {
                 { editing = null; addParentId = cat.id; adding = true }
             } else null,
+            parentAccountId = if (cat.parentId > 0L) {
+                cats.firstOrNull { it.id == cat.parentId }?.defaultAccountId ?: 0L
+            } else 0L,
             onCancel = { editing = null }
-        ) { name, icon ->
-            repo.updateCategory(cat.id, name, icon)
+        ) { name, icon, accId ->
+            repo.updateCategory(cat.id, name, icon, accId)
             editing = null
         }
     }
@@ -482,11 +488,13 @@ fun CategoriesScreen(onBack: () -> Unit) {
         val parentIcon = cats.firstOrNull { it.id == addParentId }?.icon.orEmpty()
         CategoryEditDialog(
             cat = null,
+            accounts = accounts,
             titleOverride = if (addParentId > 0) "新增子分类" else null,
             defaultIcon = parentIcon.takeIf { it.isNotBlank() } ?: "other",
+            parentAccountId = cats.firstOrNull { it.id == addParentId }?.defaultAccountId ?: 0L,
             onCancel = { adding = false; addParentId = 0L }
-        ) { name, icon ->
-            repo.addCategory(name, icon, type, addParentId)
+        ) { name, icon, accId ->
+            repo.addCategory(name, icon, type, addParentId, accId)
             adding = false
             addParentId = 0L
         }
@@ -769,16 +777,25 @@ private fun AccountEditDialog(
 @Composable
 private fun CategoryEditDialog(
     cat: Category?,
+    accounts: List<Account>,
     onDelete: (() -> Unit)? = null,
     onAddChild: (() -> Unit)? = null,
     titleOverride: String? = null,
     defaultIcon: String = "other",
+    /** 父分类绑定的账户；子分类未单独指定时跟随它 */
+    parentAccountId: Long = 0L,
     onCancel: () -> Unit,
-    onDone: (String, String) -> Unit
+    onDone: (String, String, Long) -> Unit
 ) {
     var name by remember { mutableStateOf(cat?.name ?: "") }
     // 老数据里可能有空图标，不能当成"已选中某个 key"，否则保存会把图标写空
     var icon by remember { mutableStateOf(cat?.icon?.takeIf { it.isNotBlank() } ?: defaultIcon) }
+    var accountId by remember { mutableStateOf(cat?.defaultAccountId ?: 0L) }
+    var pickAccount by remember { mutableStateOf(false) }
+    val isChild = cat != null && cat.parentId > 0L
+    val accountName = accounts.firstOrNull { it.id == accountId }?.name
+    val parentAccountName = accounts.firstOrNull { it.id == parentAccountId }?.name
+
     AlertDialog(
         onDismissRequest = { onCancel() },
         title = { Text(titleOverride ?: if (cat == null) "新增分类" else "编辑分类") },
@@ -805,6 +822,29 @@ private fun CategoryEditDialog(
                         }
                     }
                 }
+                Spacer(Modifier.height(6.dp))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(C.Line))
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                        .clickable { pickAccount = true }.padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("默认账户", fontSize = 12.sp, color = C.Ink3)
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        when {
+                            accountName != null -> accountName
+                            isChild -> "跟随父分类" + (parentAccountName?.let { "（$it）" } ?: "")
+                            else -> "不指定"
+                        },
+                        fontSize = 12.sp,
+                        color = if (accountName != null || (isChild && parentAccountName != null)) C.BrandInk else C.Ink3
+                    )
+                    Icon(
+                        Icons.Outlined.ChevronRight, null, Modifier.size(16.dp),
+                        tint = C.Ink3
+                    )
+                }
                 if (onAddChild != null) {
                     Text(
                         "＋ 新增子分类",
@@ -825,10 +865,49 @@ private fun CategoryEditDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { if (name.isNotBlank()) onDone(name.trim(), icon) else onCancel() }) {
-                Text("保存", color = C.Ink)
-            }
+            TextButton(onClick = {
+                if (name.isNotBlank()) onDone(name.trim(), icon, accountId) else onCancel()
+            }) { Text("保存", color = C.Ink) }
         },
         dismissButton = { TextButton(onClick = { onCancel() }) { Text("取消", color = C.Ink2) } }
     )
+
+    if (pickAccount) {
+        AlertDialog(
+            onDismissRequest = { pickAccount = false },
+            title = { Text("默认账户") },
+            text = {
+                Column {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clickable { accountId = 0L; pickAccount = false }
+                            .padding(vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            if (isChild) "跟随父分类（${parentAccountName ?: "不指定"}）" else "不指定",
+                            fontSize = 14.sp,
+                            color = if (accountId == 0L) C.BrandInk else C.Ink
+                        )
+                    }
+                    accounts.forEach { a ->
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clickable { accountId = a.id; pickAccount = false }
+                                .padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                a.name, fontSize = 14.sp,
+                                color = if (accountId == a.id) C.BrandInk else C.Ink
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { pickAccount = false }) { Text("关闭", color = C.Ink2) }
+            }
+        )
+    }
 }

@@ -11,7 +11,7 @@ class Db(context: Context) : SQLiteOpenHelper(context.applicationContext, NAME, 
 
     companion object {
         const val NAME = "sharkledger.db"
-        const val VERSION = 7
+        const val VERSION = 8
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -36,7 +36,8 @@ class Db(context: Context) : SQLiteOpenHelper(context.applicationContext, NAME, 
               type INTEGER NOT NULL DEFAULT 0,
               sort INTEGER NOT NULL DEFAULT 0,
               archived INTEGER NOT NULL DEFAULT 0,
-              parent_id INTEGER NOT NULL DEFAULT 0
+              parent_id INTEGER NOT NULL DEFAULT 0,
+              default_account_id INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent()
         )
@@ -203,6 +204,9 @@ class Db(context: Context) : SQLiteOpenHelper(context.applicationContext, NAME, 
         if (oldVersion < 7) {
             addColumnIfMissing(db, "category", "parent_id", "INTEGER NOT NULL DEFAULT 0")
         }
+        if (oldVersion < 8) {
+            addColumnIfMissing(db, "category", "default_account_id", "INTEGER NOT NULL DEFAULT 0")
+        }
     }
 
     private fun addColumnIfMissing(db: SQLiteDatabase, table: String, column: String, ddl: String) {
@@ -247,11 +251,11 @@ class Repo(context: Context) {
             if (type != null) append(" AND type=$type")
             if (!includeArchived) append(" AND archived=0")
         }
-        writable().rawQuery("SELECT id,book_id,name,icon,type,sort,archived,parent_id FROM category$where ORDER BY type, sort, id", null).use { c ->
+        writable().rawQuery("SELECT id,book_id,name,icon,type,sort,archived,parent_id,default_account_id FROM category$where ORDER BY type, sort, id", null).use { c ->
             while (c.moveToNext()) {
                 list += Category(
                     c.getLong(0), c.getLong(1), c.getString(2), c.getString(3),
-                    c.getInt(4), c.getInt(5), c.getInt(6) == 1, c.getLong(7)
+                    c.getInt(4), c.getInt(5), c.getInt(6) == 1, c.getLong(7), c.getLong(8)
                 )
             }
         }
@@ -652,7 +656,7 @@ class Repo(context: Context) {
     fun purgeAllDeleted(bookId: Long): Int =
         writable().delete("record", "book_id=? AND deleted_at>0", arrayOf(bookId.toString()))
 
-    fun addCategory(name: String, icon: String, type: Int, parentId: Long = 0L) {
+    fun addCategory(name: String, icon: String, type: Int, parentId: Long = 0L, defaultAccountId: Long = 0L) {
         val maxSort = writable().rawQuery("SELECT IFNULL(MAX(sort),0) FROM category WHERE type=$type", null).use {
             if (it.moveToFirst()) it.getInt(0) else 0
         }
@@ -665,7 +669,7 @@ class Repo(context: Context) {
         val realIcon = icon.ifBlank { fallbackIcon }.ifBlank { "other" }
         writable().insert("category", null, ContentValues().apply {
             put("book_id", 0); put("name", name); put("icon", realIcon); put("type", type)
-            put("sort", maxSort + 1); put("parent_id", parentId)
+            put("sort", maxSort + 1); put("parent_id", parentId); put("default_account_id", defaultAccountId)
         })
         bump()
     }
@@ -691,13 +695,14 @@ class Repo(context: Context) {
         bump()
     }
 
-    fun updateCategory(id: Long, name: String, icon: String) {
-        // 图标传空就保留原值，别把已有图标刷成空字符串
-        if (icon.isBlank()) {
-            writable().update("category", ContentValues().apply { put("name", name) }, "id=?", arrayOf(id.toString()))
-        } else {
-            writable().update("category", ContentValues().apply { put("name", name); put("icon", icon) }, "id=?", arrayOf(id.toString()))
+    fun updateCategory(id: Long, name: String, icon: String, defaultAccountId: Long) {
+        val values = ContentValues().apply {
+            put("name", name)
+            put("default_account_id", defaultAccountId)
+            // 图标传空就保留原值，别把已有图标刷成空字符串
+            if (icon.isNotBlank()) put("icon", icon)
         }
+        writable().update("category", values, "id=?", arrayOf(id.toString()))
         bump()
     }
 

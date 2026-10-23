@@ -8,7 +8,10 @@ object Backup {
 
     private val tables = linkedMapOf(
         "book" to listOf("id", "name", "color", "sort", "is_default"),
-        "category" to listOf("id", "book_id", "name", "icon", "type", "sort", "archived"),
+        "category" to listOf(
+            "id", "book_id", "name", "icon", "type", "sort", "archived",
+            "parent_id", "default_account_id"
+        ),
         "account" to listOf("id", "name", "type", "initial", "sort", "archived"),
         "record" to listOf(
             "id", "book_id", "type", "amount", "category_id", "account_id", "to_account_id",
@@ -29,7 +32,7 @@ object Backup {
     fun export(repo: Repo): String {
         val root = JSONObject()
         root.put("format", "sharkledger-backup")
-        root.put("version", 2)
+        root.put("version", 3)
         root.put("exportedAt", System.currentTimeMillis())
         val db = repo.db.readableDatabase
         tables.forEach { (table, cols) ->

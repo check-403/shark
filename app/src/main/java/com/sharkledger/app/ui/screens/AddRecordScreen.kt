@@ -86,6 +86,8 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
     var stage by remember { mutableStateOf(Stage.PICK) }
     var buffer by remember { mutableStateOf(existing?.let { centsToInput(it.amount) } ?: "0") }
     var acc by remember { mutableStateOf<Long?>(null) }
+    // 用户手动改过账户之后，就不再让「分类 → 默认账户」把它覆盖回去
+    var accTouched by remember { mutableStateOf(existing?.accountId != null) }
     var toAcc by remember { mutableStateOf<Long?>(existing?.toAccountId?.takeIf { it > 0 }) }
     var transferMsg by remember { mutableStateOf<String?>(null) }
     var accOp by remember { mutableStateOf<String?>(null) }
@@ -116,6 +118,23 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
     val allLabels = rememberData(initial = emptyList<LabelItem>()) { repo.labels() }
     val accounts = rememberData(initial = emptyList<Account>()) { repo.accounts() }
     val account = accounts.firstOrNull { it.id == acc } ?: accounts.firstOrNull()
+
+    /** 子分类没单独指定账户时，跟随父分类的绑定。 */
+    fun boundAccountId(c: Category): Long {
+        if (c.defaultAccountId > 0L) return c.defaultAccountId
+        if (c.parentId > 0L) return cats.firstOrNull { it.id == c.parentId }?.defaultAccountId ?: 0L
+        return 0L
+    }
+
+    /** 选分类统一走这里：顺带把绑定的默认账户带上，用户手动改过账户就不再覆盖。 */
+    fun pickCategory(c: Category) {
+        selected = c
+        stage = Stage.INPUT
+        if (!accTouched) {
+            val bound = boundAccountId(c)
+            acc = bound.takeIf { it > 0L }
+        }
+    }
 
     LaunchedEffect(cats) {
         if (selected == null && existing != null) {
@@ -253,6 +272,7 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
                                         selected = cat
                                         buffer = centsToInput(t.amount)
                                         acc = t.accountId.takeIf { it > 0 }
+                                        accTouched = t.accountId > 0
                                         note = t.note
                                         selectedLabels = parseIdList(t.labels).toSet()
                                         repo.touchTemplate(t.id)
@@ -285,6 +305,7 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
                                 .clip(RoundedCornerShape(14.dp))
                                 .clickable {
                                     acc = a.id
+                                    accTouched = true
                                     stage = Stage.INPUT
                                 }.padding(vertical = 4.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
@@ -315,8 +336,7 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
                             .clip(RoundedCornerShape(14.dp))
                             .clickable {
                                 if (kids.isEmpty()) {
-                                    selected = cat
-                                    stage = Stage.INPUT
+                                    pickCategory(cat)
                                 } else {
                                     subPick = cat
                                 }
@@ -399,7 +419,7 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
                             accounts.filter { it.id != account?.id }
                         ) { picked -> toAcc = picked.id }
                     } else {
-                        AccountChip(account, accounts) { picked -> acc = picked.id }
+                        AccountChip(account, accounts) { picked -> acc = picked.id; accTouched = true }
                         Spacer(Modifier.width(8.dp))
                         LabelChip(
                             count = selectedLabels.size,
@@ -494,7 +514,7 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
                 Column {
                     Row(
                         Modifier.fillMaxWidth()
-                            .clickable { selected = root; subPick = null; stage = Stage.INPUT }
+                            .clickable { subPick = null; pickCategory(root) }
                             .padding(vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -503,7 +523,7 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
                     kids.forEach { k ->
                         Row(
                             Modifier.fillMaxWidth()
-                                .clickable { selected = k; subPick = null; stage = Stage.INPUT }
+                                .clickable { subPick = null; pickCategory(k) }
                                 .padding(vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {

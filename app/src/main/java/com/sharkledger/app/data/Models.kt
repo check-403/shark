@@ -23,7 +23,9 @@ data class Category(
     val type: Int,
     val sort: Int,
     val archived: Boolean = false,
-    val parentId: Long = 0L
+    val parentId: Long = 0L,
+    /** 选中该分类时默认使用的账户；0 表示不指定。子分类为 0 时沿用父分类的绑定。 */
+    val defaultAccountId: Long = 0L
 )
 
 data class Account(
