@@ -170,7 +170,12 @@ fun AppRoot() {
     LaunchedEffect(Unit) { repo.runDueAuto() }
 
     Column(Modifier.fillMaxSize().background(C.Bg)) {
-        Box(Modifier.weight(1f)) {
+        // 有底部 Tab 时由工具栏自己吃掉导航栏高度；子页没有工具栏，得在这里留，
+        // 否则列表最后一行会被系统的三键导航压住
+        Box(
+            Modifier.weight(1f)
+                .then(if (showBar) Modifier else Modifier.navigationBarsPadding())
+        ) {
             NavHost(nav, startDestination = "records", modifier = Modifier.fillMaxSize()) {
                 composable("records") {
                     RecordsScreen(

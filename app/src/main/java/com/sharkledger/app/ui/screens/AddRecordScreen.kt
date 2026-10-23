@@ -107,6 +107,9 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
 
     val bookId = rememberData(initial = 0L) { repo.defaultBookId() }
     val cats = rememberData(type, initial = emptyList<Category>()) { repo.categories(type) }
+    val roots = remember(cats) { cats.filter { it.parentId == 0L } }
+    val childrenOf = remember(cats) { cats.groupBy { it.parentId } }
+    var subPick by remember { mutableStateOf<Category?>(null) }
     val templates = rememberData(bookId, type, initial = emptyList<RecordTemplate>()) {
         if (existing != null) emptyList() else repo.templates(bookId, type)
     }
@@ -200,7 +203,7 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
 
     Box(Modifier.fillMaxSize().background(Color.White)) {
 
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
 
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
@@ -209,11 +212,14 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
                 Spacer(Modifier.width(12.dp))
                 TypeTab("支出", type == RecType.EXPENSE) {
                     if (type == RecType.TRANSFER) stage = Stage.PICK
+                    // 换了类型，原来选的分类不属于这一类，继续留着会存进一条分类与类型不符的记录
+                    if (type != RecType.EXPENSE) { selected = null; stage = Stage.PICK }
                     type = RecType.EXPENSE
                 }
                 Spacer(Modifier.width(26.dp))
                 TypeTab("收入", type == RecType.INCOME) {
                     if (type == RecType.TRANSFER) stage = Stage.PICK
+                    if (type != RecType.INCOME) { selected = null; stage = Stage.PICK }
                     type = RecType.INCOME
                 }
                 Spacer(Modifier.width(26.dp))
@@ -301,24 +307,33 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 10.dp, bottom = 40.dp)
             ) {
-                items(cats, key = { it.id }) { cat ->
+                items(roots, key = { it.id }) { cat ->
+                    val kids = childrenOf[cat.id].orEmpty()
+                    val hit = selected?.let { it.id == cat.id || it.parentId == cat.id } == true
                     Column(
                         Modifier.padding(vertical = 9.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .clickable {
-                                selected = cat
-                                stage = Stage.INPUT
+                                if (kids.isEmpty()) {
+                                    selected = cat
+                                    stage = Stage.INPUT
+                                } else {
+                                    subPick = cat
+                                }
                             }.padding(vertical = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        CategoryBadge(cat.icon, size = 50, selected = selected?.id == cat.id)
+                        CategoryBadge(cat.icon, size = 50, selected = hit)
                         Spacer(Modifier.height(7.dp))
                         Text(
                             cat.name,
                             fontSize = 12.sp,
-                            color = if (selected?.id == cat.id) C.Ink else C.Ink2,
-                            fontWeight = if (selected?.id == cat.id) FontWeight.Medium else FontWeight.Normal
+                            color = if (hit) C.Ink else C.Ink2,
+                            fontWeight = if (hit) FontWeight.Medium else FontWeight.Normal
                         )
+                        if (kids.isNotEmpty()) {
+                            Text("${kids.size} 个子类", fontSize = 9.sp, color = C.Ink3)
+                        }
                     }
                 }
             }
@@ -347,7 +362,12 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
                         } else {
                             CategoryBadge(selected?.icon ?: "other", size = 30, selected = true)
                             Spacer(Modifier.width(8.dp))
-                            Text(selected?.name ?: "", fontSize = 15.sp, color = C.Ink)
+                            val parentName = selected?.takeIf { it.parentId > 0 }
+                                ?.let { s -> cats.firstOrNull { it.id == s.parentId }?.name }
+                            Text(
+                                listOfNotNull(parentName, selected?.name).joinToString(" · "),
+                                fontSize = 15.sp, color = C.Ink
+                            )
                         }
                     }
                     Spacer(Modifier.weight(1f))
@@ -456,6 +476,47 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
                 TextButton(onClick = { note = temp.trim(); noteEdit = false }) { Text("确定", color = C.Ink) }
             },
             dismissButton = { TextButton(onClick = { noteEdit = false }) { Text("取消", color = C.Ink2) } }
+        )
+    }
+
+    subPick?.let { root ->
+        val kids = childrenOf[root.id].orEmpty()
+        AlertDialog(
+            onDismissRequest = { subPick = null },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CategoryBadge(root.icon, size = 26)
+                    Spacer(Modifier.width(8.dp))
+                    Text(root.name)
+                }
+            },
+            text = {
+                Column {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clickable { selected = root; subPick = null; stage = Stage.INPUT }
+                            .padding(vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("不分子类，直接记在「${root.name}」", fontSize = 13.sp, color = C.Ink3)
+                    }
+                    kids.forEach { k ->
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clickable { selected = k; subPick = null; stage = Stage.INPUT }
+                                .padding(vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CategoryBadge(k.icon, size = 26)
+                            Spacer(Modifier.width(10.dp))
+                            Text(k.name, fontSize = 14.sp, color = C.Ink)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { subPick = null }) { Text("取消", color = C.Ink2) }
+            }
         )
     }
 

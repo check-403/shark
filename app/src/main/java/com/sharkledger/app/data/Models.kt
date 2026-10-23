@@ -22,7 +22,8 @@ data class Category(
     val icon: String,
     val type: Int,
     val sort: Int,
-    val archived: Boolean = false
+    val archived: Boolean = false,
+    val parentId: Long = 0L
 )
 
 data class Account(

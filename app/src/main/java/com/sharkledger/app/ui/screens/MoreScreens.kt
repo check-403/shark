@@ -314,6 +314,20 @@ fun YearBillScreen(onBack: () -> Unit) {
     }
     val income = records.filter { it.type == RecType.INCOME }.sumOf { it.amount }
     val expense = records.filter { it.type == RecType.EXPENSE }.sumOf { it.amount }
+    val cats = rememberData(bookId, initial = emptyList<Category>()) { repo.categories() }
+    // 子分类要并到一级分类上，否则年度排行会把「早餐」单列成一项，和图表口径对不上
+    val rootOf = remember(cats) {
+        val byId = cats.associateBy { it.id }
+        byId.keys.associateWith { id ->
+            var cur = byId.getValue(id)
+            var guard = 0
+            while (cur.parentId > 0L && guard < 8) {
+                cur = byId[cur.parentId] ?: break
+                guard++
+            }
+            cur.id
+        }
+    }
     val monthly = remember(records) {
         val inc = LongArray(12)
         val exp = LongArray(12)
@@ -387,10 +401,17 @@ fun YearBillScreen(onBack: () -> Unit) {
             Column(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(16.dp)).background(Color.White).padding(16.dp)) {
                 Text("年度支出排行", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = C.Ink)
                 Spacer(Modifier.height(8.dp))
-                val totals = remember(records) {
-                    records.filter { it.type == RecType.EXPENSE }
-                        .groupBy { it.categoryName to it.categoryIcon }
-                        .map { (k, v) -> Triple(k.first, k.second, v.sumOf { it.amount }) }
+                val totals = remember(records, rootOf, cats) {
+                    records.asSequence().filter { it.type == RecType.EXPENSE }
+                        .groupBy { rootOf[it.categoryId] ?: it.categoryId }
+                        .map { (cid, v) ->
+                            val c = cats.firstOrNull { it.id == cid }
+                            Triple(
+                                c?.name ?: v.first().categoryName,
+                                c?.icon ?: v.first().categoryIcon,
+                                v.sumOf { it.amount }
+                            )
+                        }
                         .sortedByDescending { it.third }
                 }
                 LazyColumn {

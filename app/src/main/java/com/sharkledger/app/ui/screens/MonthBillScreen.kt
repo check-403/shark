@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sharkledger.app.data.Category
 import com.sharkledger.app.data.CategoryTotal
 import com.sharkledger.app.data.DayTotal
 import com.sharkledger.app.data.MonthSummary
@@ -80,6 +81,23 @@ fun MonthBillScreen(onBack: () -> Unit) {
     }
     val records = rememberData(bookId, from, to, initial = emptyList<RecordItem>()) {
         repo.recordsBetween(bookId, from, to)
+    }
+    val allCats = rememberData(bookId, initial = emptyList<Category>()) { repo.categories() }
+
+    // 父分类下钻要把子分类的记录一起带上，否则点「餐饮」看到的笔数比排行上的金额少一截
+    val idsUnder = remember(allCats) {
+        val byParent = allCats.groupBy { it.parentId }
+        fun collect(root: Long): Set<Long> {
+            val out = linkedSetOf(root)
+            val queue = ArrayDeque(listOf(root))
+            while (queue.isNotEmpty()) {
+                byParent[queue.removeFirst()].orEmpty().forEach { child ->
+                    if (out.add(child.id)) queue.addLast(child.id)
+                }
+            }
+            return out
+        }
+        { root: Long -> collect(root) }
     }
 
     drill?.let { d ->
@@ -187,10 +205,13 @@ fun MonthBillScreen(onBack: () -> Unit) {
                         Modifier.fillMaxWidth().padding(bottom = 8.dp)
                             .clip(RoundedCornerShape(14.dp)).background(Color.White)
                             .clickable {
+                                val ids = idsUnder(c.categoryId)
+                                val hits = records.filter { it.categoryId in ids }
                                 drill = Drill(
                                     title = c.name,
-                                    subtitle = "${ym.monthValue}月 · ${records.count { it.categoryId == c.categoryId }} 笔",
-                                    items = records.filter { it.categoryId == c.categoryId }
+                                    subtitle = "${ym.monthValue}月 · ${hits.size} 笔",
+                                    rootId = c.categoryId,
+                                    items = hits
                                 )
                             }
                             .padding(14.dp),
@@ -240,7 +261,12 @@ fun MonthBillScreen(onBack: () -> Unit) {
     }
 }
 
-private data class Drill(val title: String, val subtitle: String, val items: List<RecordItem>)
+private data class Drill(
+    val title: String,
+    val subtitle: String,
+    val rootId: Long,
+    val items: List<RecordItem>
+)
 
 @Composable
 private fun DrillScreen(drill: Drill, onBack: () -> Unit) {
@@ -266,7 +292,12 @@ private fun DrillScreen(drill: Drill, onBack: () -> Unit) {
                             fontSize = 14.sp, color = C.Ink, maxLines = 1
                         )
                         Text(
-                            "${dayTitle(toLocal(r.occurredAt).toLocalDate())} ${r.accountName}",
+                            buildString {
+                                if (r.categoryId != drill.rootId) append(r.categoryName).append(" · ")
+                                append(dayTitle(toLocal(r.occurredAt).toLocalDate()))
+                                append(" ")
+                                append(r.accountName)
+                            },
                             fontSize = 11.sp, color = C.Ink3
                         )
                     }

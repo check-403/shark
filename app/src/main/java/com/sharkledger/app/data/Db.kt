@@ -11,7 +11,7 @@ class Db(context: Context) : SQLiteOpenHelper(context.applicationContext, NAME, 
 
     companion object {
         const val NAME = "sharkledger.db"
-        const val VERSION = 6
+        const val VERSION = 7
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -35,7 +35,8 @@ class Db(context: Context) : SQLiteOpenHelper(context.applicationContext, NAME, 
               icon TEXT NOT NULL DEFAULT 'other',
               type INTEGER NOT NULL DEFAULT 0,
               sort INTEGER NOT NULL DEFAULT 0,
-              archived INTEGER NOT NULL DEFAULT 0
+              archived INTEGER NOT NULL DEFAULT 0,
+              parent_id INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent()
         )
@@ -199,6 +200,9 @@ class Db(context: Context) : SQLiteOpenHelper(context.applicationContext, NAME, 
             addColumnIfMissing(db, "auto_record", "interval", "INTEGER NOT NULL DEFAULT 1")
             addColumnIfMissing(db, "auto_record", "end_at", "INTEGER NOT NULL DEFAULT 0")
         }
+        if (oldVersion < 7) {
+            addColumnIfMissing(db, "category", "parent_id", "INTEGER NOT NULL DEFAULT 0")
+        }
     }
 
     private fun addColumnIfMissing(db: SQLiteDatabase, table: String, column: String, ddl: String) {
@@ -243,9 +247,12 @@ class Repo(context: Context) {
             if (type != null) append(" AND type=$type")
             if (!includeArchived) append(" AND archived=0")
         }
-        writable().rawQuery("SELECT id,book_id,name,icon,type,sort,archived FROM category$where ORDER BY type, sort, id", null).use { c ->
+        writable().rawQuery("SELECT id,book_id,name,icon,type,sort,archived,parent_id FROM category$where ORDER BY type, sort, id", null).use { c ->
             while (c.moveToNext()) {
-                list += Category(c.getLong(0), c.getLong(1), c.getString(2), c.getString(3), c.getInt(4), c.getInt(5), c.getInt(6) == 1)
+                list += Category(
+                    c.getLong(0), c.getLong(1), c.getString(2), c.getString(3),
+                    c.getInt(4), c.getInt(5), c.getInt(6) == 1, c.getLong(7)
+                )
             }
         }
         return list
@@ -484,7 +491,7 @@ class Repo(context: Context) {
     }
 
     fun categoryTotals(bookId: Long, from: Long, to: Long, type: Int): List<CategoryTotal> {
-        val list = mutableListOf<CategoryTotal>()
+        val raw = mutableListOf<CategoryTotal>()
         writable().rawQuery(
             """SELECT r.category_id, IFNULL(c.name,'未分类'), IFNULL(c.icon,'other'), SUM(r.amount) t
                FROM record r LEFT JOIN category c ON c.id=r.category_id
@@ -492,9 +499,24 @@ class Repo(context: Context) {
                GROUP BY r.category_id ORDER BY t DESC""",
             arrayOf(bookId.toString(), type.toString(), from.toString(), to.toString())
         ).use { c ->
-            while (c.moveToNext()) list += CategoryTotal(c.getLong(0), c.getString(1), c.getString(2), c.getLong(3))
+            while (c.moveToNext()) raw += CategoryTotal(c.getLong(0), c.getString(1), c.getString(2), c.getLong(3))
         }
-        return list
+        // 二级分类的金额并入一级，图表与预算看到的是一级口径
+        val cats = categories(type, includeArchived = true).associateBy { it.id }
+        val agg = LinkedHashMap<Long, Long>()
+        raw.forEach { t ->
+            val self = cats[t.categoryId]
+            val rootId = when {
+                self == null -> t.categoryId
+                self.parentId > 0L && cats.containsKey(self.parentId) -> self.parentId
+                else -> self.id
+            }
+            agg[rootId] = (agg[rootId] ?: 0L) + t.total
+        }
+        return agg.map { (id, sum) ->
+            val c = cats[id]
+            CategoryTotal(id, c?.name ?: "未分类", c?.icon ?: "other", sum)
+        }.sortedByDescending { it.total }
     }
 
     /** 当月超支的预算项：总预算（category_id=0）与各分类预算，按超支金额降序。 */
@@ -630,12 +652,20 @@ class Repo(context: Context) {
     fun purgeAllDeleted(bookId: Long): Int =
         writable().delete("record", "book_id=? AND deleted_at>0", arrayOf(bookId.toString()))
 
-    fun addCategory(name: String, icon: String, type: Int) {
+    fun addCategory(name: String, icon: String, type: Int, parentId: Long = 0L) {
         val maxSort = writable().rawQuery("SELECT IFNULL(MAX(sort),0) FROM category WHERE type=$type", null).use {
             if (it.moveToFirst()) it.getInt(0) else 0
         }
+        // 图标为空时兜底：子分类跟父分类同图标，一级分类用 other，避免界面出现空图标
+        val fallbackIcon = if (parentId > 0L) {
+            writable().rawQuery("SELECT icon FROM category WHERE id=$parentId", null).use {
+                if (it.moveToFirst()) it.getString(0).orEmpty() else ""
+            }
+        } else ""
+        val realIcon = icon.ifBlank { fallbackIcon }.ifBlank { "other" }
         writable().insert("category", null, ContentValues().apply {
-            put("book_id", 0); put("name", name); put("icon", icon); put("type", type); put("sort", maxSort + 1)
+            put("book_id", 0); put("name", name); put("icon", realIcon); put("type", type)
+            put("sort", maxSort + 1); put("parent_id", parentId)
         })
         bump()
     }
@@ -651,6 +681,7 @@ class Repo(context: Context) {
         w.beginTransaction()
         try {
             w.execSQL("UPDATE record SET category_id=0 WHERE category_id=?", arrayOf<Any>(id))
+            w.execSQL("UPDATE category SET parent_id=0 WHERE parent_id=?", arrayOf<Any>(id))
             w.delete("budget", "category_id=?", arrayOf(id.toString()))
             w.delete("category", "id=?", arrayOf(id.toString()))
             w.setTransactionSuccessful()
@@ -661,7 +692,12 @@ class Repo(context: Context) {
     }
 
     fun updateCategory(id: Long, name: String, icon: String) {
-        writable().update("category", ContentValues().apply { put("name", name); put("icon", icon) }, "id=?", arrayOf(id.toString()))
+        // 图标传空就保留原值，别把已有图标刷成空字符串
+        if (icon.isBlank()) {
+            writable().update("category", ContentValues().apply { put("name", name) }, "id=?", arrayOf(id.toString()))
+        } else {
+            writable().update("category", ContentValues().apply { put("name", name); put("icon", icon) }, "id=?", arrayOf(id.toString()))
+        }
         bump()
     }
 

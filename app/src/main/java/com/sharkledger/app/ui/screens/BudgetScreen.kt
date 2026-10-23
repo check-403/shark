@@ -67,7 +67,9 @@ fun BudgetScreen(onBack: () -> Unit) {
         val (f, t) = monthRange(ym)
         repo.categoryTotals(bookId, f, t, RecType.EXPENSE)
     }
-    val cats = rememberData(RecType.EXPENSE, initial = emptyList<Category>()) { repo.categories(RecType.EXPENSE) }
+    val cats = rememberData(RecType.EXPENSE, initial = emptyList<Category>()) {
+        repo.categories(RecType.EXPENSE).filter { it.parentId == 0L }
+    }
 
     val totalBudget = budgets.firstOrNull { it.categoryId == 0L }?.amount ?: 0L
     val used = totals.sumOf { it.total }
