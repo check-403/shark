@@ -22,9 +22,11 @@ import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.HourglassEmpty
 import androidx.compose.material.icons.outlined.IosShare
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sharkledger.app.data.CategoryTotal
+import com.sharkledger.app.data.ChartPrefs
 import com.sharkledger.app.data.RecType
 import com.sharkledger.app.data.RecordItem
 import com.sharkledger.app.data.ShareImage
@@ -65,10 +68,18 @@ import java.time.format.DateTimeFormatter
 @Composable
 fun ChartScreen(onBack: () -> Unit, onOpenCategory: (Long) -> Unit) {
     val repo = LocalRepo.current
-    var type by remember { mutableStateOf(RecType.EXPENSE) }
-    var range by remember { mutableStateOf(1) }
-    var dim by remember { mutableStateOf(0) }
+    val context = LocalContext.current
+    var type by remember { mutableStateOf(ChartPrefs.type(context)) }
+    var range by remember { mutableStateOf(ChartPrefs.range(context)) }
+    var dim by remember { mutableStateOf(ChartPrefs.dim(context)) }
+    var rankSize by remember { mutableStateOf(ChartPrefs.rankSize(context)) }
     var pickType by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+
+    // 改动即时落盘，下次进图表页按这里的选择来
+    LaunchedEffect(type, range, dim, rankSize) {
+        ChartPrefs.save(context, type, range, dim, rankSize)
+    }
 
     val bookId = rememberData(initial = 0L) { repo.defaultBookId() }
     val today = LocalDate.now()
@@ -100,11 +111,9 @@ fun ChartScreen(onBack: () -> Unit, onOpenCategory: (Long) -> Unit) {
         else repo.labelTotals(bookId, fromMs, toMs, type)
     }
 
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var sharing by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
-
     fun shareMonthly() {
         if (sharing) return
         sharing = true
@@ -161,6 +170,8 @@ fun ChartScreen(onBack: () -> Unit, onOpenCategory: (Long) -> Unit) {
                 ) {
                     Icon(Icons.Outlined.ArrowBack, "返回", Modifier.size(21.dp), tint = C.Ink)
                 }
+                // 右侧有设置+分享两个按钮，左侧补一个等宽空位，"支出/收入" 才落在正中
+                Spacer(Modifier.width(40.dp))
                 Spacer(Modifier.weight(1f))
                 Row(
                     Modifier.clip(RoundedCornerShape(20.dp)).clickable { pickType = !pickType }
@@ -176,6 +187,13 @@ fun ChartScreen(onBack: () -> Unit, onOpenCategory: (Long) -> Unit) {
                     Icon(Icons.Outlined.ArrowDropDown, null, Modifier.size(20.dp), tint = C.Ink)
                 }
                 Spacer(Modifier.weight(1f))
+                Box(
+                    Modifier.size(40.dp).clip(RoundedCornerShape(20.dp))
+                        .clickable { showSettings = true },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Outlined.Settings, "图表设置", Modifier.size(20.dp), tint = C.Ink)
+                }
                 Box(
                     Modifier.size(40.dp).clip(RoundedCornerShape(20.dp))
                         .clickable(enabled = !sharing) { shareMonthly() },
@@ -271,7 +289,7 @@ fun ChartScreen(onBack: () -> Unit, onOpenCategory: (Long) -> Unit) {
                         color = C.Ink
                     )
                     Spacer(Modifier.height(8.dp))
-                    totals.take(12).forEachIndexed { i, t ->
+                    totals.take(if (rankSize == 0) totals.size else rankSize).forEachIndexed { i, t ->
                         BarRow(
                             label = t.name,
                             ratio = if (total <= 0) 0f else t.total.toFloat() / total.toFloat(),
@@ -333,6 +351,72 @@ fun ChartScreen(onBack: () -> Unit, onOpenCategory: (Long) -> Unit) {
                 androidx.compose.material3.TextButton(onClick = { pickType = false }) { Text("关闭", color = C.Ink2) }
             }
         )
+    }
+
+    if (showSettings) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showSettings = false },
+            title = { Text("图表设置") },
+            text = {
+                Column {
+                    ChartSettingRow(
+                        "默认视图",
+                        listOf("支出" to RecType.EXPENSE, "收入" to RecType.INCOME),
+                        type
+                    ) { type = it }
+                    ChartSettingRow(
+                        "默认周期",
+                        listOf("周" to ChartPrefs.RANGE_WEEK, "月" to ChartPrefs.RANGE_MONTH, "年" to ChartPrefs.RANGE_YEAR),
+                        range
+                    ) { range = it }
+                    ChartSettingRow(
+                        "默认分组",
+                        listOf("分类" to ChartPrefs.DIM_CATEGORY, "标签" to ChartPrefs.DIM_LABEL),
+                        dim
+                    ) { dim = it }
+                    ChartSettingRow("排行榜条数", ChartPrefs.RANK_CHOICES, rankSize) { rankSize = it }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "只记住图表页看什么，不改动账本里的任何数据。",
+                        fontSize = 11.sp,
+                        color = C.Ink3
+                    )
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { showSettings = false }) {
+                    Text("完成", color = C.Ink)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ChartSettingRow(
+    title: String,
+    options: List<Pair<String, Int>>,
+    selected: Int,
+    onPick: (Int) -> Unit
+) {
+    Column(Modifier.padding(vertical = 7.dp)) {
+        Text(title, fontSize = 12.sp, color = C.Ink3)
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.forEach { (label, value) ->
+                val on = value == selected
+                Text(
+                    label,
+                    fontSize = 12.sp,
+                    color = if (on) C.Ink else C.Ink2,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (on) C.Brand else C.IconCircle)
+                        .clickable { onPick(value) }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+        }
     }
 }
 
