@@ -97,6 +97,47 @@ object AutoBackup {
         }
     }
 
+    /** 一条可恢复的自动备份。 */
+    data class BackupFile(val name: String, val uri: android.net.Uri) {
+        val timeText: String
+            get() = name.removePrefix(PREFIX).removeSuffix(".json")
+                .let { if (it.length == 15) "${it.substring(4, 6)}-${it.substring(6, 8)} ${it.substring(9, 11)}:${it.substring(11, 13)}" else it }
+    }
+
+    /** 按时间倒序列出已有的自动备份，供 App 内直接恢复（不依赖文件选择器）。 */
+    fun recent(context: Context): List<BackupFile> = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            val projection = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME)
+            val out = mutableListOf<BackupFile>()
+            context.contentResolver.query(
+                collection, projection,
+                "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?",
+                arrayOf("$PREFIX%"),
+                "${MediaStore.MediaColumns.DISPLAY_NAME} DESC"
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val name = c.getString(1) ?: continue
+                    out += BackupFile(name, ContentUris.withAppendedId(collection, c.getLong(0)))
+                }
+            }
+            out
+        } else {
+            val dir = context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS)
+                ?: return emptyList()
+            dir.listFiles { f -> f.name.startsWith(PREFIX) }
+                ?.sortedByDescending { it.name }
+                ?.map { BackupFile(it.name, android.net.Uri.fromFile(it)) }
+                ?: emptyList()
+        }
+    }.getOrDefault(emptyList())
+
+    fun restore(context: Context, repo: Repo, file: BackupFile): Boolean = runCatching {
+        val text = context.contentResolver.openInputStream(file.uri)
+            ?.bufferedReader()?.use { it.readText() } ?: return false
+        Backup.import(repo, text)
+    }.getOrDefault(false)
+
     fun lastAtText(context: Context): String {
         val at = lastAt(context)
         if (at <= 0L) return "尚未备份"

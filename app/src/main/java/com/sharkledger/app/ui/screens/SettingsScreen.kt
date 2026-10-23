@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,6 +24,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -62,6 +65,9 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSecurity: () -> Unit) {
     var message by remember { mutableStateOf<String?>(null) }
     var autoEnabled by remember { mutableStateOf(AutoBackup.isEnabled(context)) }
     var lastText by remember { mutableStateOf(AutoBackup.lastAtText(context)) }
+    var backupList by remember { mutableStateOf<List<AutoBackup.BackupFile>>(emptyList()) }
+    var showList by remember { mutableStateOf(false) }
+    var pendingRestore by remember { mutableStateOf<AutoBackup.BackupFile?>(null) }
 
     fun exportExcel() {
         runCatching {
@@ -144,6 +150,12 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSecurity: () -> Unit) {
                 HLine()
                 SettingRow("备份全部数据（JSON）") { doBackup() }
                 HLine()
+                SettingRow("从自动备份恢复") {
+                    backupList = AutoBackup.recent(context)
+                    if (backupList.isEmpty()) message = "还没有自动备份，退出应用后会自动生成"
+                    else showList = true
+                }
+                HLine()
                 SettingRow("从备份恢复") { restoreFile.launch(arrayOf("application/json", "*/*")) }
             }
 
@@ -169,6 +181,58 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSecurity: () -> Unit) {
             }
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    if (showList) {
+        AlertDialog(
+            onDismissRequest = { showList = false },
+            title = { Text("选择要恢复的备份") },
+            text = {
+                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                    backupList.forEach { f ->
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clickable { showList = false; pendingRestore = f }
+                                .padding(vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(f.timeText, fontSize = 13.sp, color = C.Ink, modifier = Modifier.weight(1f))
+                            Text("恢复", fontSize = 12.sp, color = C.BrandInk)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showList = false }) { Text("取消", color = C.Ink2) }
+            }
+        )
+    }
+
+    pendingRestore?.let { f ->
+        AlertDialog(
+            onDismissRequest = { pendingRestore = null },
+            title = { Text("恢复 ${f.timeText} 的备份") },
+            text = {
+                Text(
+                    "当前数据会被这份备份完全覆盖，恢复后无法撤销。",
+                    fontSize = 13.sp, color = C.Ink2
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val file = f
+                    pendingRestore = null
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) { AutoBackup.restore(context, repo, file) }
+                        lastText = AutoBackup.lastAtText(context)
+                        message = if (ok) "已恢复到 ${file.timeText} 的备份" else "恢复失败，文件可能已损坏"
+                    }
+                }) { Text("恢复", color = C.Danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRestore = null }) { Text("取消", color = C.Ink2) }
+            }
+        )
     }
 
     message?.let {

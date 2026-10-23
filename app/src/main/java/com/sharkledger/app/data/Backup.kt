@@ -12,20 +12,24 @@ object Backup {
         "account" to listOf("id", "name", "type", "initial", "sort", "archived"),
         "record" to listOf(
             "id", "book_id", "type", "amount", "category_id", "account_id", "to_account_id",
-            "note", "labels", "occurred_at", "created_at", "updated_at", "excluded"
+            "note", "labels", "occurred_at", "created_at", "updated_at", "excluded", "deleted_at"
         ),
         "budget" to listOf("id", "book_id", "category_id", "month", "amount"),
         "label" to listOf("id", "name", "sort"),
         "auto_record" to listOf(
             "id", "book_id", "type", "amount", "category_id", "account_id", "note",
-            "cycle", "day_of_week", "day_of_month", "next_at", "enabled"
+            "cycle", "day_of_week", "day_of_month", "next_at", "enabled", "interval", "end_at"
+        ),
+        "template" to listOf(
+            "id", "book_id", "name", "type", "category_id", "account_id", "amount", "note",
+            "sort", "labels", "use_count", "used_at", "created_at"
         )
     )
 
     fun export(repo: Repo): String {
         val root = JSONObject()
         root.put("format", "sharkledger-backup")
-        root.put("version", 1)
+        root.put("version", 2)
         root.put("exportedAt", System.currentTimeMillis())
         val db = repo.db.readableDatabase
         tables.forEach { (table, cols) ->
