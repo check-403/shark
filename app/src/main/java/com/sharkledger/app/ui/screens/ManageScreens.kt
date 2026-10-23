@@ -252,6 +252,7 @@ fun CategoriesScreen(onBack: () -> Unit) {
     var type by remember { mutableStateOf(RecType.EXPENSE) }
     val cats = rememberData(type, initial = emptyList<Category>()) { repo.categories(type) }
     var editing by remember { mutableStateOf<Category?>(null) }
+    var pendingDeleteCat by remember { mutableStateOf<Category?>(null) }
     var adding by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().background(C.Bg)) {
@@ -286,10 +287,36 @@ fun CategoriesScreen(onBack: () -> Unit) {
     }
 
     editing?.let { cat ->
-        CategoryEditDialog(cat) { name, icon ->
+        CategoryEditDialog(
+            cat = cat,
+            onDelete = { editing = null; pendingDeleteCat = cat }
+        ) { name, icon ->
             repo.updateCategory(cat.id, name, icon)
             editing = null
         }
+    }
+    pendingDeleteCat?.let { cat ->
+        val used = repo.categoryRecordCount(cat.id)
+        AlertDialog(
+            onDismissRequest = { pendingDeleteCat = null },
+            title = { Text("删除「${cat.name}」") },
+            text = {
+                Text(
+                    if (used > 0) "该分类下的 $used 笔记录会变成「未分类」，不可撤销。"
+                    else "该分类没有记录，可以直接删除。",
+                    fontSize = 13.sp,
+                    color = C.Ink2
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { repo.deleteCategory(cat.id); pendingDeleteCat = null }) {
+                    Text("删除", color = C.Danger)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteCat = null }) { Text("取消", color = C.Ink2) }
+            }
+        )
     }
     if (adding) {
         CategoryEditDialog(null) { name, icon ->
@@ -304,10 +331,13 @@ fun CategoriesScreen(onBack: () -> Unit) {
 @Composable
 fun AccountsScreen(onBack: () -> Unit) {
     val repo = LocalRepo.current
+    val bookId = rememberData(initial = 0L) { repo.defaultBookId() }
     val accounts = rememberData(initial = emptyList<Account>()) { repo.accounts() }
     val balances = rememberData(accounts, initial = emptyMap<Long, Long>()) { repo.accountBalances() }
     var adding by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Account?>(null) }
+    var reconciling by remember { mutableStateOf<Account?>(null) }
+    var reconcileMsg by remember { mutableStateOf<String?>(null) }
 
     Column(Modifier.fillMaxSize().background(C.Bg)) {
         SimpleBar("账户管理", onBack) {
@@ -356,11 +386,86 @@ fun AccountsScreen(onBack: () -> Unit) {
         }
     }
     editing?.let { a ->
-        AccountEditDialog(a) { name, initial ->
+        AccountEditDialog(
+            account = a,
+            onReconcile = {
+                editing = null
+                reconciling = a
+            }
+        ) { name, initial ->
             repo.updateAccount(a.id, name, initial)
             editing = null
         }
     }
+    reconciling?.let { a ->
+        ReconcileDialog(
+            account = a,
+            bookBalance = balances[a.id] ?: 0L
+        ) { actual ->
+            reconciling = null
+            if (actual != null) {
+                val diff = repo.reconcileAccount(bookId, a.id, actual)
+                reconcileMsg = when {
+                    diff == 0L -> "账面与实际一致，无需调整"
+                    diff > 0 -> "已补记一笔收入 ${money(diff)}，分类为「余额调整」"
+                    else -> "已补记一笔支出 ${money(-diff)}，分类为「余额调整」"
+                }
+            }
+        }
+    }
+    reconcileMsg?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { reconcileMsg = null },
+            title = { Text("对账完成") },
+            text = { Text(msg, fontSize = 13.sp, color = C.Ink2) },
+            confirmButton = {
+                TextButton(onClick = { reconcileMsg = null }) { Text("好", color = C.Ink) }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ReconcileDialog(
+    account: Account,
+    bookBalance: Long,
+    onDone: (Long?) -> Unit
+) {
+    var text by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = { onDone(null) },
+        title = { Text("${account.name} 对账") },
+        text = {
+            Column {
+                Text("账面余额 ${money(bookBalance)}", fontSize = 12.sp, color = C.Ink3)
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { v ->
+                        if (v.isEmpty() || v.matches(Regex("^-?\\d{0,9}(\\.\\d{0,2})?$"))) text = v
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    placeholder = { Text("实际余额（可为负）", fontSize = 13.sp) }
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "系统会按差额自动记一笔「余额调整」，把账面补齐到实际值。",
+                    fontSize = 11.sp,
+                    color = C.Ink3
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val v = text.toDoubleOrNull()
+                if (v == null) onDone(null) else onDone(Math.round(v * 100))
+            }) { Text("对账", color = C.Ink) }
+        },
+        dismissButton = {
+            TextButton(onClick = { onDone(null) }) { Text("取消", color = C.Ink2) }
+        }
+    )
 }
 
 /* ---------------- 标签 ---------------- */
@@ -439,7 +544,11 @@ fun TextInputDialog(
 }
 
 @Composable
-private fun AccountEditDialog(account: Account?, onDone: (String, Long) -> Unit) {
+private fun AccountEditDialog(
+    account: Account?,
+    onReconcile: (() -> Unit)? = null,
+    onDone: (String, Long) -> Unit
+) {
     var name by remember { mutableStateOf(account?.name ?: "") }
     var initial by remember {
         mutableStateOf(if (account == null || account.initial == 0L) "" else (account.initial / 100.0).toString())
@@ -465,6 +574,15 @@ private fun AccountEditDialog(account: Account?, onDone: (String, Long) -> Unit)
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     placeholder = { Text("初始余额（可为负）", fontSize = 13.sp) }
                 )
+                if (onReconcile != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "按实际余额对账 →",
+                        fontSize = 12.sp,
+                        color = C.BrandInk,
+                        modifier = Modifier.clickable { onReconcile() }.padding(vertical = 6.dp)
+                    )
+                }
             }
         },
         confirmButton = {
@@ -480,7 +598,11 @@ private fun AccountEditDialog(account: Account?, onDone: (String, Long) -> Unit)
 }
 
 @Composable
-private fun CategoryEditDialog(cat: Category?, onDone: (String, String) -> Unit) {
+private fun CategoryEditDialog(
+    cat: Category?,
+    onDelete: (() -> Unit)? = null,
+    onDone: (String, String) -> Unit
+) {
     var name by remember { mutableStateOf(cat?.name ?: "") }
     var icon by remember { mutableStateOf(cat?.icon ?: "other") }
     AlertDialog(
@@ -508,6 +630,15 @@ private fun CategoryEditDialog(cat: Category?, onDone: (String, String) -> Unit)
                             }
                         }
                     }
+                }
+                if (onDelete != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "删除这个分类",
+                        fontSize = 12.sp,
+                        color = C.Danger,
+                        modifier = Modifier.clickable { onDelete() }.padding(vertical = 6.dp)
+                    )
                 }
             }
         },

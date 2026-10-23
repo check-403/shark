@@ -599,6 +599,26 @@ class Repo(context: Context) {
         bump()
     }
 
+    fun categoryRecordCount(id: Long): Int =
+        writable().rawQuery("SELECT COUNT(*) FROM record WHERE category_id=?", arrayOf(id.toString())).use {
+            if (it.moveToFirst()) it.getInt(0) else 0
+        }
+
+    /** 删分类：其下记录转为「未分类」，并清掉绑定的预算，避免预算里留下孤儿条目。 */
+    fun deleteCategory(id: Long) {
+        val w = writable()
+        w.beginTransaction()
+        try {
+            w.execSQL("UPDATE record SET category_id=0 WHERE category_id=?", arrayOf<Any>(id))
+            w.delete("budget", "category_id=?", arrayOf(id.toString()))
+            w.delete("category", "id=?", arrayOf(id.toString()))
+            w.setTransactionSuccessful()
+        } finally {
+            w.endTransaction()
+        }
+        bump()
+    }
+
     fun updateCategory(id: Long, name: String, icon: String) {
         writable().update("category", ContentValues().apply { put("name", name); put("icon", icon) }, "id=?", arrayOf(id.toString()))
         bump()
@@ -622,6 +642,36 @@ class Repo(context: Context) {
     fun updateAccount(id: Long, name: String, initial: Long) {
         writable().update("account", ContentValues().apply { put("name", name); put("initial", initial) }, "id=?", arrayOf(id.toString()))
         bump()
+    }
+
+    /** 取或建「余额调整」分类，按方向分支出/收入两条，避免混进正常分类的同名项。 */
+    private fun adjustCategoryId(type: Int): Long {
+        categories(type).firstOrNull { it.name == "余额调整" }?.let { return it.id }
+        return writable().insert("category", null, ContentValues().apply {
+            put("name", "余额调整"); put("icon", "other"); put("type", type); put("sort", 99)
+        })
+    }
+
+    /**
+     * 对账：把账户账面余额拉到实际值，返回差额（分）。
+     * 正数补一笔收入，负数补一笔支出，都记在「余额调整」分类下，计入收支统计。
+     */
+    fun reconcileAccount(bookId: Long, accountId: Long, actual: Long): Long {
+        val book = accountBalances()[accountId] ?: 0L
+        val diff = actual - book
+        if (diff == 0L) return 0L
+        val type = if (diff > 0) RecType.INCOME else RecType.EXPENSE
+        addRecord(
+            bookId = bookId,
+            type = type,
+            amount = if (diff > 0) diff else -diff,
+            categoryId = adjustCategoryId(type),
+            accountId = accountId,
+            note = "对账调整",
+            labels = "",
+            occurredAt = System.currentTimeMillis()
+        )
+        return diff
     }
 
     fun addBook(name: String) {
