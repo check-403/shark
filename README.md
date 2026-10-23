@@ -12,7 +12,7 @@
 
 - 两步式记账：选分类 → 弹键盘，路径短、单手可完成
 - 自绘金额键盘，支持 `+` / `−` 连续算式，不必心算
-- 支出 / 收入双类型，分类宫格 4 列排布
+- 支出 / 收入 / 转账 三种类型，分类宫格 4 列排布
 - 备注、账户、日期可改，默认今天与最近使用账户
 
 **流水与账本**
@@ -60,33 +60,33 @@
 
 - 自动备份：数据一旦变化，离开应用即静默写一份 JSON 到「下载」，只保留最近 7 份并自动清理旧文件
 - 导出本月账单为 `.xlsx`（手写最小 OOXML，Excel / WPS / Numbers 均可打开）
-- 全量 JSON 备份与恢复，含账本、分类、账户、流水、预算、标签、自动规则、记账模板（含回收站里的记录）
+- 全量 JSON 备份与恢复，含账本、分类、账户、资产、流水、预算、标签、自动规则、记账模板（含回收站里的记录）
 - 恢复不必走系统文件选择器：设置里直接列出最近 7 份自动备份，点一份即可回滚
 - 导出与备份直接写入系统「下载」目录，不依赖厂商定制的文件选择器
 
-| 记一笔 | 图表 | 日历 |
+| 明细 | 记一笔 | 图表 |
 | --- | --- | --- |
-| ![记一笔](docs/shots/02-add-record.png) | ![图表](docs/shots/03-chart.png) | ![日历](docs/shots/06-calendar.png) |
+| ![明细](docs/shots/01-records.png) | ![记一笔](docs/shots/02-add-record.png) | ![图表](docs/shots/03-chart.png) |
 
-| 发现 | 我的 | 年度账单 |
+| 日历 | 发现 | 我的 |
 | --- | --- | --- |
-| ![发现](docs/shots/04-discover.png) | ![我的](docs/shots/05-me.png) | ![年度账单](docs/shots/07-year-bill.png) |
+| ![日历](docs/shots/06-calendar.png) | ![发现](docs/shots/04-discover.png) | ![我的](docs/shots/05-me.png) |
 
-| 二级分类 | 子类选择 |
-| --- | --- |
-| ![二级分类](docs/shots/24-subcategory.png) | ![子类选择](docs/shots/26-subcategory-picker.png) |
+| 月度账单 | 年度账单 | 设置 |
+| --- | --- | --- |
+| ![月度账单](docs/shots/22-month-bill.png) | ![年度账单](docs/shots/07-year-bill.png) | ![设置](docs/shots/09-settings.png) |
 
-| 分类默认账户 | 记账时自动带出 |
-| --- | --- |
-| ![默认账户](docs/shots/27-category-account.png) | ![自动带出](docs/shots/28-record-bound-account.png) |
+| 二级分类 | 子类选择 | 分类默认账户 |
+| --- | --- | --- |
+| ![二级分类](docs/shots/24-subcategory.png) | ![子类选择](docs/shots/26-subcategory-picker.png) | ![默认账户](docs/shots/27-category-account.png) |
 
-| 图表设置 |
-| --- |
-| ![图表设置](docs/shots/29-chart-settings.png) |
+| 记账自动带账户 | 图表设置 | 资产页 |
+| --- | --- | --- |
+| ![自动带出](docs/shots/28-record-bound-account.png) | ![图表设置](docs/shots/29-chart-settings.png) | ![资产页](docs/shots/30-assets.png) |
 
-| 资产页 |
-| --- |
-| ![资产页](docs/shots/30-assets.png) |
+| 预算超支 | 回收站 | 记账模板 |
+| --- | --- | --- |
+| ![预算超支](docs/shots/13-budget-alert.png) | ![回收站](docs/shots/21-trash.png) | ![记账模板](docs/shots/16-templates.png) |
 
 ## 技术栈
 
@@ -119,6 +119,23 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 `local.properties` 属于机器相关配置，未纳入版本控制。
 
+## 数据与版本
+
+| 项 | 值 |
+| --- | --- |
+| 数据库 | `sharkledger.db`，schema v9 |
+| 备份格式 | JSON `sharkledger-backup`，version 4 |
+| 展示偏好 | SharedPreferences：图表页设置、预算提醒条 |
+| 金额单位 | 分（`Long`），落盘不存浮点 |
+
+数据库升级走 `onUpgrade` 逐版本补列建表，旧库原地升级，不用重装。备份是整库快照：旧备份缺少的列会被自动跳过，所以跨版本恢复不会炸。
+
+## 验证方式
+
+真机验收：Android 真机，`adb install` 之后用 `uiautomator dump` 抓界面节点做断言，截图存 `docs/shots/`。
+
+回归脚本按模块分组：记账、明细与回收站、图表、预算日历、账本账户分类资产、账单下钻、备份导出与分享。每组打印 PASS/FAIL，失败项附当时的界面文本，便于定位。
+
 ## 项目结构
 
 ```
@@ -129,16 +146,35 @@ app/src/main/java/com/sharkledger/app/
 │   ├── Db.kt                SQLiteOpenHelper、建表与全部查询/写入
 │   ├── Models.kt            领域模型（金额统一 Long 分）
 │   ├── Defaults.kt          预设分类、账户
-│   ├── Xlsx.kt              最小 OOXML 写入器
 │   ├── Backup.kt            整库 JSON 导入导出
-│   └── Downloads.kt         MediaStore 落盘
+│   ├── AutoBackup.kt        离开应用时的静默备份与最近备份列表
+│   ├── Downloads.kt         MediaStore 落盘
+│   ├── Xlsx.kt              最小 OOXML 写入器
+│   ├── ShareImage.kt        分享卡片生成与唤起系统分享
+│   ├── BudgetAlert.kt       超支提醒条的「今天不再提示」
+│   ├── ChartPrefs.kt        图表页显示偏好（SharedPreferences）
+│   └── Security.kt          手势 / 指纹解锁，轨迹只存哈希
 └── ui/
     ├── Theme.kt             配色、排版、形状
     ├── Format.kt            金额与日期格式化（java.time）
     ├── Components.kt        共用组件、rememberData 查询助手
     ├── Charts.kt            折线图、环形图、条形排行
+    ├── ReportCard.kt        月报卡片渲染
+    ├── RecordCard.kt        流水卡片与展开操作面板
     ├── CategoryIcons.kt     icon key → 矢量图标映射
-    └── screens/             明细、记一笔、图表、发现、我的、日历、预算、搜索、设置等
+    └── screens/
+        ├── RecordsScreen.kt      明细流水
+        ├── AddRecordScreen.kt     记一笔 / 编辑一笔
+        ├── ChartScreen.kt         图表洞察 + 图表设置
+        ├── DiscoverScreen.kt      发现
+        ├── MeScreen.kt            我的
+        ├── CalendarScreen.kt      收支日历
+        ├── BudgetScreen.kt        预算管理
+        ├── AssetScreen.kt         资产（账户净值 + 非账户资产）
+        ├── ManageScreens.kt       分类、账户、账本、回收站、标签
+        ├── MoreScreens.kt         年度账单、自动记账、设置等
+        ├── SecurityScreen.kt      安全锁设置
+        └── LockScreen.kt          解锁页
 ```
 
 ## 几个实现取舍
@@ -162,6 +198,9 @@ app/src/main/java/com/sharkledger/app/
 ## 已知限制
 
 - 尚未实现：桌面小组件、主题皮肤与音效、截图记账、成就徽章
+- 二级分类只做两层，且只允许一级分类有子类
+- 非账户资产（房、车、数码）只记估值，涨跌要手动改，不参与记账流水
+- 图表页设置只存在本机，不随备份迁移
 - 标签一笔可打多个，金额会在各标签下分别计入，因此标签合计可能大于总支出
 - 家庭共享账本需要服务端，未纳入当前版本
 - 超支只做视觉提示，未接通知推送
