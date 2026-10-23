@@ -83,7 +83,7 @@ fun RecordsScreen(
     onOpenBudget: () -> Unit,
     onOpenBooks: () -> Unit,
     onOpenChart: () -> Unit,
-    onOpenAccounts: () -> Unit
+    onOpenAssets: () -> Unit
 ) {
     val repo = LocalRepo.current
     var ym by remember { mutableStateOf(YearMonth.now()) }
@@ -207,7 +207,7 @@ fun RecordsScreen(
             modifier = Modifier.padding(horizontal = 12.dp).offsetY(-22),
             onBill = onOpenChart,
             onBudget = onOpenBudget,
-            onAssets = onOpenAccounts,
+            onAssets = onOpenAssets,
             onCalendar = onOpenCalendar,
             onMore = onOpenBooks
         )

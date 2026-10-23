@@ -37,6 +37,16 @@ data class Account(
     val archived: Boolean = false
 )
 
+/** 非账户类资产：房、车、数码、收藏等，只记估值，不参与记账流水。 */
+data class Asset(
+    val id: Long,
+    val name: String,
+    val icon: String,
+    val value: Long,
+    val note: String,
+    val sort: Int
+)
+
 data class RecordItem(
     val id: Long,
     val bookId: Long,

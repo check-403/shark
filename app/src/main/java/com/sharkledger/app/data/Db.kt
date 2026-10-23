@@ -11,7 +11,7 @@ class Db(context: Context) : SQLiteOpenHelper(context.applicationContext, NAME, 
 
     companion object {
         const val NAME = "sharkledger.db"
-        const val VERSION = 8
+        const val VERSION = 9
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -115,7 +115,24 @@ class Db(context: Context) : SQLiteOpenHelper(context.applicationContext, NAME, 
             """.trimIndent()
         )
         createTemplateTable(db)
+        createAssetTable(db)
         seed(db)
+    }
+
+    private fun createAssetTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS asset(
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              name TEXT NOT NULL,
+              icon TEXT NOT NULL DEFAULT 'other',
+              value INTEGER NOT NULL DEFAULT 0,
+              note TEXT NOT NULL DEFAULT '',
+              sort INTEGER NOT NULL DEFAULT 0,
+              created_at INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
     }
 
     private fun createTemplateTable(db: SQLiteDatabase) {
@@ -206,6 +223,9 @@ class Db(context: Context) : SQLiteOpenHelper(context.applicationContext, NAME, 
         }
         if (oldVersion < 8) {
             addColumnIfMissing(db, "category", "default_account_id", "INTEGER NOT NULL DEFAULT 0")
+        }
+        if (oldVersion < 9) {
+            createAssetTable(db)
         }
     }
 
@@ -723,6 +743,52 @@ class Repo(context: Context) {
 
     fun updateAccount(id: Long, name: String, initial: Long) {
         writable().update("account", ContentValues().apply { put("name", name); put("initial", initial) }, "id=?", arrayOf(id.toString()))
+        bump()
+    }
+
+    /* ---------- 非账户资产 ---------- */
+
+    fun assets(): List<Asset> {
+        val list = mutableListOf<Asset>()
+        writable().rawQuery("SELECT id,name,icon,value,note,sort FROM asset ORDER BY sort, id", null).use { c ->
+            while (c.moveToNext()) {
+                list += Asset(c.getLong(0), c.getString(1), c.getString(2), c.getLong(3), c.getString(4), c.getInt(5))
+            }
+        }
+        return list
+    }
+
+    fun assetTotal(): Long = writable().rawQuery("SELECT IFNULL(SUM(value),0) FROM asset", null).use {
+        if (it.moveToFirst()) it.getLong(0) else 0L
+    }
+
+    fun addAsset(name: String, icon: String, value: Long, note: String) {
+        val maxSort = writable().rawQuery("SELECT IFNULL(MAX(sort),0) FROM asset", null).use {
+            if (it.moveToFirst()) it.getInt(0) else 0
+        }
+        writable().insert("asset", null, ContentValues().apply {
+            put("name", name)
+            put("icon", icon.ifBlank { "other" })
+            put("value", value)
+            put("note", note)
+            put("sort", maxSort + 1)
+            put("created_at", System.currentTimeMillis())
+        })
+        bump()
+    }
+
+    fun updateAsset(id: Long, name: String, icon: String, value: Long, note: String) {
+        writable().update("asset", ContentValues().apply {
+            put("name", name)
+            put("icon", icon.ifBlank { "other" })
+            put("value", value)
+            put("note", note)
+        }, "id=?", arrayOf(id.toString()))
+        bump()
+    }
+
+    fun deleteAsset(id: Long) {
+        writable().delete("asset", "id=?", arrayOf(id.toString()))
         bump()
     }
 

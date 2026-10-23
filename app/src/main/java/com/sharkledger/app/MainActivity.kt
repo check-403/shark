@@ -58,6 +58,7 @@ import com.sharkledger.app.ui.LocalRepo
 import com.sharkledger.app.ui.SharkTheme
 import com.sharkledger.app.ui.screens.AccountsScreen
 import com.sharkledger.app.ui.screens.AddRecordScreen
+import com.sharkledger.app.ui.screens.AssetScreen
 import com.sharkledger.app.ui.screens.AutoRecordScreen
 import com.sharkledger.app.ui.screens.BooksScreen
 import com.sharkledger.app.ui.screens.BudgetScreen
@@ -186,7 +187,7 @@ fun AppRoot() {
                         onOpenBudget = { nav.navigate("budget") },
                         onOpenBooks = { nav.navigate("books") },
                         onOpenChart = { nav.navigate("chart") },
-                        onOpenAccounts = { nav.navigate("accounts") }
+                        onOpenAssets = { nav.navigate("assets") }
                     )
                 }
                 composable("chart") {
@@ -232,6 +233,12 @@ fun AppRoot() {
                 composable("books") { BooksScreen(onBack = { nav.popBackStack() }) }
                 composable("categories") { CategoriesScreen(onBack = { nav.popBackStack() }) }
                 composable("accounts") { AccountsScreen(onBack = { nav.popBackStack() }) }
+                composable("assets") {
+                    AssetScreen(
+                        onBack = { nav.popBackStack() },
+                        onOpenAccounts = { nav.navigate("accounts") }
+                    )
+                }
                 composable("labels") { LabelsScreen(onBack = { nav.popBackStack() }) }
                 composable("templates") { TemplatesScreen(onBack = { nav.popBackStack() }) }
                 composable("trash") { TrashScreen(onBack = { nav.popBackStack() }) }
