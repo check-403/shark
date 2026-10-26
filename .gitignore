@@ -22,3 +22,7 @@ local.properties
 # macOS
 .DS_Store
 __pycache__/
+
+# 签名密钥（丢失则无法发布签名一致的更新，勿删勿传）
+keystore/
+keystore.properties
