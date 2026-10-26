@@ -12,11 +12,12 @@ captures/
 .idea/
 local.properties
 
-# 构建产物
+# 构建产物（releases/ 下的自用 APK 例外，用户明确要求入库）
 *.apk
 *.aab
 *.ap_
 *.dex
+!releases/*.apk
 
 # macOS
 .DS_Store
