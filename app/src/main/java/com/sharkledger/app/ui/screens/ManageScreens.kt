@@ -35,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,11 +59,15 @@ import com.sharkledger.app.ui.Ico
 import com.sharkledger.app.ui.LocalRepo
 import com.sharkledger.app.ui.Segmented
 import com.sharkledger.app.ui.SubPageBar
+import com.sharkledger.app.ui.centsToInput
 import com.sharkledger.app.ui.dayTitle
 import com.sharkledger.app.ui.money
 import com.sharkledger.app.ui.parseAmountToCents
 import com.sharkledger.app.ui.rememberData
 import com.sharkledger.app.ui.toLocal
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 private fun SimpleBar(title: String, onBack: () -> Unit, action: (@Composable () -> Unit)? = null) {
@@ -74,9 +79,11 @@ private fun SimpleBar(title: String, onBack: () -> Unit, action: (@Composable ()
 @Composable
 fun BooksScreen(onBack: () -> Unit) {
     val repo = LocalRepo.current
+    val scope = rememberCoroutineScope()
     val books = rememberData(initial = emptyList<Book>()) { repo.books() }
     var add by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Book?>(null) }
+    var pendingDeleteBook by remember { mutableStateOf<Book?>(null) }
 
     Column(Modifier.fillMaxSize().background(C.Bg)) {
         SimpleBar("我的账本", onBack) {
@@ -90,7 +97,9 @@ fun BooksScreen(onBack: () -> Unit) {
                 Row(
                     Modifier.fillMaxWidth().padding(bottom = 10.dp)
                         .clip(RoundedCornerShape(14.dp)).background(Color.White)
-                        .clickable { if (!b.isDefault) repo.setDefaultBook(b.id) }
+                        .clickable {
+                            if (!b.isDefault) scope.launch(Dispatchers.IO) { repo.setDefaultBook(b.id) }
+                        }
                         .padding(start = 16.dp, end = 8.dp, top = 16.dp, bottom = 16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -118,7 +127,7 @@ fun BooksScreen(onBack: () -> Unit) {
                     if (books.size > 1) {
                         Icon(
                             Icons.Outlined.Delete, "删除", Modifier.size(19.dp)
-                                .clickable { repo.deleteBook(b.id) }, tint = C.Ink3
+                                .clickable { pendingDeleteBook = b }, tint = C.Ink3
                         )
                     }
                 }
@@ -126,17 +135,54 @@ fun BooksScreen(onBack: () -> Unit) {
         }
     }
 
+    pendingDeleteBook?.let { b ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteBook = null },
+            title = { Text("删除账本「${b.name}」") },
+            text = {
+                Text(
+                    "该账本下的所有记录、预算、模板与自动规则都会一并删除，无法撤销。",
+                    fontSize = 13.sp,
+                    color = C.Ink2
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val id = b.id
+                    pendingDeleteBook = null
+                    scope.launch(Dispatchers.IO) { repo.deleteBook(id) }
+                }) { Text("删除", color = C.Danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteBook = null }) { Text("取消", color = C.Ink2) }
+            }
+        )
+    }
+
     if (add) {
-        TextInputDialog("新建账本", "", "账本名称") { name ->
-            if (name.isNotBlank()) repo.addBook(name)
-            add = false
-        }
+        TextInputDialog(
+            title = "新建账本",
+            initial = "",
+            placeholder = "账本名称",
+            onDismiss = { add = false },
+            onConfirm = { name ->
+                add = false
+                if (name.isNotBlank()) scope.launch(Dispatchers.IO) { repo.addBook(name) }
+            }
+        )
     }
     editing?.let { b ->
-        TextInputDialog("重命名账本", b.name, "账本名称") { name ->
-            if (name.isNotBlank()) repo.renameBook(b.id, name)
-            editing = null
-        }
+        TextInputDialog(
+            title = "重命名账本",
+            initial = b.name,
+            placeholder = "账本名称",
+            onDismiss = { editing = null },
+            onConfirm = { name ->
+                val id = b.id
+                editing = null
+                if (name.isNotBlank()) scope.launch(Dispatchers.IO) { repo.renameBook(id, name) }
+            }
+        )
     }
 }
 
@@ -145,6 +191,7 @@ fun BooksScreen(onBack: () -> Unit) {
 @Composable
 fun TrashScreen(onBack: () -> Unit) {
     val repo = LocalRepo.current
+    val scope = rememberCoroutineScope()
     val bookId = rememberData(initial = 0L) { repo.defaultBookId() }
     val items = rememberData(bookId, initial = emptyList<RecordItem>()) { repo.deletedRecords(bookId) }
     var clearAll by remember { mutableStateOf(false) }
@@ -195,12 +242,18 @@ fun TrashScreen(onBack: () -> Unit) {
                             "恢复",
                             fontSize = 12.sp,
                             color = C.BrandInk,
-                            modifier = Modifier.clickable { repo.restoreRecord(r.id) }
+                            modifier = Modifier.clickable {
+                                val id = r.id
+                                scope.launch(Dispatchers.IO) { repo.restoreRecord(id) }
+                            }
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                         )
                         Icon(
                             Icons.Outlined.Delete, "彻底删除", Modifier.size(18.dp)
-                                .clickable { repo.purgeRecord(r.id) }, tint = C.Ink3
+                                .clickable {
+                                    val id = r.id
+                                    scope.launch(Dispatchers.IO) { repo.purgeRecord(id) }
+                                }, tint = C.Ink3
                         )
                         Spacer(Modifier.width(6.dp))
                     }
@@ -215,7 +268,13 @@ fun TrashScreen(onBack: () -> Unit) {
             title = { Text("清空回收站") },
             text = { Text("这 ${items.size} 条记录将被彻底删除，无法恢复。", fontSize = 13.sp, color = C.Ink2) },
             confirmButton = {
-                TextButton(onClick = { repo.purgeAllDeleted(bookId); clearAll = false }) {
+                TextButton(onClick = {
+                    clearAll = false
+                    scope.launch(Dispatchers.IO) {
+                        val targetBookId = if (bookId > 0L) bookId else repo.defaultBookId()
+                        repo.purgeAllDeleted(targetBookId)
+                    }
+                }) {
                     Text("清空", color = C.Danger)
                 }
             },
@@ -231,6 +290,7 @@ fun TrashScreen(onBack: () -> Unit) {
 @Composable
 fun TemplatesScreen(onBack: () -> Unit) {
     val repo = LocalRepo.current
+    val scope = rememberCoroutineScope()
     val bookId = rememberData(initial = 0L) { repo.defaultBookId() }
     val templates = rememberData(bookId, initial = emptyList<RecordTemplate>()) { repo.templates(bookId) }
     var cleanup by remember { mutableStateOf<List<RecordTemplate>?>(null) }
@@ -241,8 +301,13 @@ fun TemplatesScreen(onBack: () -> Unit) {
             if (templates.isNotEmpty()) {
                 Box(
                     Modifier.height(40.dp).clip(RoundedCornerShape(20.dp)).clickable {
-                        val stale = repo.staleTemplates(bookId, 90)
-                        if (stale.isEmpty()) hint = "没有 90 天未使用的模板" else cleanup = stale
+                        scope.launch {
+                            val stale = withContext(Dispatchers.IO) {
+                                val targetBookId = if (bookId > 0L) bookId else repo.defaultBookId()
+                                repo.staleTemplates(targetBookId, 90)
+                            }
+                            if (stale.isEmpty()) hint = "没有 90 天未使用的模板" else cleanup = stale
+                        }
                     }.padding(horizontal = 12.dp),
                     contentAlignment = Alignment.Center
                 ) { Text("清理", fontSize = 13.sp, color = C.Ink) }
@@ -278,7 +343,10 @@ fun TemplatesScreen(onBack: () -> Unit) {
                         Spacer(Modifier.width(14.dp))
                         Icon(
                             Icons.Outlined.Delete, "删除", Modifier.size(18.dp)
-                                .clickable { repo.deleteTemplate(t.id) }, tint = C.Ink3
+                                .clickable {
+                                    val id = t.id
+                                    scope.launch(Dispatchers.IO) { repo.deleteTemplate(id) }
+                                }, tint = C.Ink3
                         )
                     }
                 }
@@ -300,7 +368,11 @@ fun TemplatesScreen(onBack: () -> Unit) {
                 )
             },
             confirmButton = {
-                TextButton(onClick = { repo.deleteTemplates(list.map { it.id }); cleanup = null }) {
+                TextButton(onClick = {
+                    val ids = list.map { it.id }
+                    cleanup = null
+                    scope.launch(Dispatchers.IO) { repo.deleteTemplates(ids) }
+                }) {
                     Text("删除", color = C.Danger)
                 }
             },
@@ -339,6 +411,7 @@ private fun agoText(usedAt: Long, createdAt: Long): String {
 @Composable
 fun CategoriesScreen(onBack: () -> Unit) {
     val repo = LocalRepo.current
+    val scope = rememberCoroutineScope()
     var type by remember { mutableStateOf(RecType.EXPENSE) }
     val cats = rememberData(type, initial = emptyList<Category>()) { repo.categories(type) }
     val accounts = rememberData(initial = emptyList<Account>()) { repo.accounts() }
@@ -449,12 +522,13 @@ fun CategoriesScreen(onBack: () -> Unit) {
             } else 0L,
             onCancel = { editing = null }
         ) { name, icon, accId ->
-            repo.updateCategory(cat.id, name, icon, accId)
+            val id = cat.id
             editing = null
+            scope.launch(Dispatchers.IO) { repo.updateCategory(id, name, icon, accId) }
         }
     }
     pendingDeleteCat?.let { cat ->
-        val used = repo.categoryRecordCount(cat.id)
+        val used = rememberData(cat.id, initial = 0) { repo.categoryRecordCount(cat.id) }
         val kidCount = childrenOf[cat.id].orEmpty().size
         AlertDialog(
             onDismissRequest = { pendingDeleteCat = null },
@@ -474,7 +548,11 @@ fun CategoriesScreen(onBack: () -> Unit) {
                 )
             },
             confirmButton = {
-                TextButton(onClick = { repo.deleteCategory(cat.id); pendingDeleteCat = null }) {
+                TextButton(onClick = {
+                    val id = cat.id
+                    pendingDeleteCat = null
+                    scope.launch(Dispatchers.IO) { repo.deleteCategory(id) }
+                }) {
                     Text("删除", color = C.Danger)
                 }
             },
@@ -494,18 +572,29 @@ fun CategoriesScreen(onBack: () -> Unit) {
             parentAccountId = cats.firstOrNull { it.id == addParentId }?.defaultAccountId ?: 0L,
             onCancel = { adding = false; addParentId = 0L }
         ) { name, icon, accId ->
-            repo.addCategory(name, icon, type, addParentId, accId)
+            val pid = addParentId
             adding = false
             addParentId = 0L
+            scope.launch(Dispatchers.IO) { repo.addCategory(name, icon, type, pid, accId) }
         }
     }
 }
 
 /* ---------------- 账户 ---------------- */
 
+private val ACCOUNT_TYPES = listOf(
+    0 to "现金",
+    1 to "储蓄卡",
+    2 to "信用卡",
+    3 to "支付宝",
+    4 to "微信",
+    5 to "其他"
+)
+
 @Composable
 fun AccountsScreen(onBack: () -> Unit) {
     val repo = LocalRepo.current
+    val scope = rememberCoroutineScope()
     val bookId = rememberData(initial = 0L) { repo.defaultBookId() }
     val accounts = rememberData(initial = emptyList<Account>()) { repo.accounts() }
     val balances = rememberData(accounts, initial = emptyMap<Long, Long>()) { repo.accountBalances() }
@@ -521,10 +610,10 @@ fun AccountsScreen(onBack: () -> Unit) {
                 contentAlignment = Alignment.Center
             ) { Icon(Icons.Outlined.Add, "新增", Modifier.size(21.dp), tint = C.Ink) }
         }
-        val asset = accounts.filter { it.type != 2 }.sumOf { balances[it.id] ?: 0L }
-        val debt = accounts.filter { it.type == 2 }.sumOf { -(balances[it.id] ?: 0L) }
+        val asset = accounts.sumOf { (balances[it.id] ?: 0L).coerceAtLeast(0L) }
+        val debt = accounts.sumOf { (-(balances[it.id] ?: 0L)).coerceAtLeast(0L) }
         Column(Modifier.fillMaxWidth().background(C.Brand).padding(18.dp)) {
-            Text("净资产", fontSize = 11.sp, color = Color(0xB3000000))
+            Text("账户净值", fontSize = 11.sp, color = Color(0xB3000000))
             Spacer(Modifier.height(3.dp))
             Text(money(asset - debt), fontSize = 26.sp, fontWeight = FontWeight.Medium, color = C.Ink)
             Spacer(Modifier.height(10.dp))
@@ -555,9 +644,9 @@ fun AccountsScreen(onBack: () -> Unit) {
     }
 
     if (adding) {
-        AccountEditDialog(null, onCancel = { adding = false }) { name, initial ->
-            repo.addAccount(name, 0, initial)
+        AccountEditDialog(null, onCancel = { adding = false }) { name, type, initial ->
             adding = false
+            scope.launch(Dispatchers.IO) { repo.addAccount(name, type, initial) }
         }
     }
     editing?.let { a ->
@@ -568,9 +657,10 @@ fun AccountsScreen(onBack: () -> Unit) {
                 reconciling = a
             },
             onCancel = { editing = null }
-        ) { name, initial ->
-            repo.updateAccount(a.id, name, initial)
+        ) { name, type, initial ->
+            val id = a.id
             editing = null
+            scope.launch(Dispatchers.IO) { repo.updateAccount(id, name, initial, type) }
         }
     }
     reconciling?.let { a ->
@@ -578,13 +668,19 @@ fun AccountsScreen(onBack: () -> Unit) {
             account = a,
             bookBalance = balances[a.id] ?: 0L
         ) { actual ->
+            val accountId = a.id
             reconciling = null
             if (actual != null) {
-                val diff = repo.reconcileAccount(bookId, a.id, actual)
-                reconcileMsg = when {
-                    diff == 0L -> "账面与实际一致，无需调整"
-                    diff > 0 -> "已补记一笔收入 ${money(diff)}，分类为「余额调整」"
-                    else -> "已补记一笔支出 ${money(-diff)}，分类为「余额调整」"
+                scope.launch {
+                    val diff = withContext(Dispatchers.IO) {
+                        val targetBookId = if (bookId > 0L) bookId else repo.defaultBookId()
+                        repo.reconcileAccount(targetBookId, accountId, actual)
+                    }
+                    reconcileMsg = when {
+                        diff == 0L -> "账面与实际一致，无需调整"
+                        diff > 0 -> "已补记一笔收入 ${money(diff)}，分类为「余额调整」"
+                        else -> "已补记一笔支出 ${money(-diff)}，分类为「余额调整」"
+                    }
                 }
             }
         }
@@ -634,8 +730,12 @@ private fun ReconcileDialog(
         },
         confirmButton = {
             TextButton(onClick = {
-                val v = text.toDoubleOrNull()
-                if (v == null) onDone(null) else onDone(Math.round(v * 100))
+                val trimmed = text.trim()
+                if (trimmed.isEmpty() || trimmed == "-" || trimmed == "." || trimmed == "-.") {
+                    onDone(null)
+                } else {
+                    onDone(parseAmountToCents(trimmed))
+                }
             }) { Text("对账", color = C.Ink) }
         },
         dismissButton = {
@@ -649,8 +749,10 @@ private fun ReconcileDialog(
 @Composable
 fun LabelsScreen(onBack: () -> Unit) {
     val repo = LocalRepo.current
+    val scope = rememberCoroutineScope()
     val labels = rememberData(initial = emptyList<LabelItem>()) { repo.labels() }
     var adding by remember { mutableStateOf(false) }
+    var pendingDeleteLabel by remember { mutableStateOf<LabelItem?>(null) }
 
     Column(Modifier.fillMaxSize().background(C.Bg)) {
         SimpleBar("标签管理", onBack) {
@@ -675,7 +777,7 @@ fun LabelsScreen(onBack: () -> Unit) {
                         Spacer(Modifier.weight(1f))
                         Icon(
                             Icons.Outlined.Delete, "删除", Modifier.size(18.dp)
-                                .clickable { repo.deleteLabel(l.id) }, tint = C.Ink3
+                                .clickable { pendingDeleteLabel = l }, tint = C.Ink3
                         )
                     }
                 }
@@ -683,11 +785,35 @@ fun LabelsScreen(onBack: () -> Unit) {
         }
     }
 
+    pendingDeleteLabel?.let { l ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteLabel = null },
+            title = { Text("删除标签「${l.name}」") },
+            text = { Text("相关记录和模板上的此标签也会一并移除。", fontSize = 13.sp, color = C.Ink2) },
+            confirmButton = {
+                TextButton(onClick = {
+                    val id = l.id
+                    pendingDeleteLabel = null
+                    scope.launch(Dispatchers.IO) { repo.deleteLabel(id) }
+                }) { Text("删除", color = C.Danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteLabel = null }) { Text("取消", color = C.Ink2) }
+            }
+        )
+    }
+
     if (adding) {
-        TextInputDialog("新增标签", "", "标签名") { name ->
-            if (name.isNotBlank()) repo.addLabel(name)
-            adding = false
-        }
+        TextInputDialog(
+            title = "新增标签",
+            initial = "",
+            placeholder = "标签名",
+            onDismiss = { adding = false },
+            onConfirm = { name ->
+                adding = false
+                if (name.isNotBlank()) scope.launch(Dispatchers.IO) { repo.addLabel(name) }
+            }
+        )
     }
 }
 
@@ -698,11 +824,12 @@ fun TextInputDialog(
     title: String,
     initial: String,
     placeholder: String,
-    onDone: (String) -> Unit
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
 ) {
-    var text by remember { mutableStateOf(initial) }
+    var text by remember(initial) { mutableStateOf(initial) }
     AlertDialog(
-        onDismissRequest = { onDone("") },
+        onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
             OutlinedTextField(
@@ -713,9 +840,9 @@ fun TextInputDialog(
             )
         },
         confirmButton = {
-            TextButton(onClick = { onDone(text.trim()) }) { Text("确定", color = C.Ink) }
+            TextButton(onClick = { onConfirm(text.trim()) }) { Text("确定", color = C.Ink) }
         },
-        dismissButton = { TextButton(onClick = { onDone("") }) { Text("取消", color = C.Ink2) } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消", color = C.Ink2) } }
     )
 }
 
@@ -724,12 +851,11 @@ private fun AccountEditDialog(
     account: Account?,
     onReconcile: (() -> Unit)? = null,
     onCancel: () -> Unit,
-    onDone: (String, Long) -> Unit
+    onDone: (String, Int, Long) -> Unit
 ) {
     var name by remember { mutableStateOf(account?.name ?: "") }
-    var initial by remember {
-        mutableStateOf(if (account == null || account.initial == 0L) "" else (account.initial / 100.0).toString())
-    }
+    var type by remember { mutableStateOf(account?.type ?: 0) }
+    var initial by remember { mutableStateOf(account?.let { centsToInput(it.initial) } ?: "") }
     AlertDialog(
         onDismissRequest = { onCancel() },
         title = { Text(if (account == null) "新增账户" else "编辑账户") },
@@ -741,6 +867,28 @@ private fun AccountEditDialog(
                     singleLine = true,
                     placeholder = { Text("账户名称", fontSize = 13.sp) }
                 )
+                Spacer(Modifier.height(10.dp))
+                Text("账户类型", fontSize = 11.sp, color = C.Ink3)
+                Spacer(Modifier.height(6.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ACCOUNT_TYPES.chunked(3).forEach { rowItems ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            rowItems.forEach { (code, label) ->
+                                val on = type == code
+                                Text(
+                                    label,
+                                    fontSize = 12.sp,
+                                    color = if (on) C.Ink else C.Ink2,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(if (on) C.Brand else C.IconCircle)
+                                        .clickable { type = code }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = initial,
@@ -765,8 +913,7 @@ private fun AccountEditDialog(
         confirmButton = {
             TextButton(onClick = {
                 if (name.isNotBlank()) {
-                    val cents = (initial.toDoubleOrNull() ?: 0.0)
-                    onDone(name.trim(), Math.round(cents * 100))
+                    onDone(name.trim(), type, parseAmountToCents(initial))
                 } else onCancel()
             }) { Text("保存", color = C.Ink) }
         },

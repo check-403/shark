@@ -1,7 +1,10 @@
 package com.sharkledger.app.data
 
+import com.sharkledger.app.ui.parseIdList
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
+import kotlin.math.abs
 
 /** 整库 JSON 备份 / 恢复（用于换机迁移，不涉及网络）。 */
 object Backup {
@@ -30,15 +33,13 @@ object Backup {
         )
     )
 
-    fun export(repo: Repo): String {
-        val root = JSONObject()
-        root.put("format", "sharkledger-backup")
-        root.put("version", 4)
-        root.put("exportedAt", System.currentTimeMillis())
+    /** 确定性导出全部表数据（按 id 排序），供整库备份与自动备份指纹共用。 */
+    fun exportTables(repo: Repo): JSONObject {
+        val data = JSONObject()
         val db = repo.db.readableDatabase
         tables.forEach { (table, cols) ->
             val arr = JSONArray()
-            db.rawQuery("SELECT ${cols.joinToString(",")} FROM $table", null).use { c ->
+            db.rawQuery("SELECT ${cols.joinToString(",")} FROM $table ORDER BY id", null).use { c ->
                 while (c.moveToNext()) {
                     val o = JSONObject()
                     cols.forEachIndexed { i, col ->
@@ -52,7 +53,18 @@ object Backup {
                     arr.put(o)
                 }
             }
-            root.put(table, arr)
+            data.put(table, arr)
+        }
+        return data
+    }
+
+    fun export(repo: Repo, tableData: JSONObject = exportTables(repo)): String {
+        val root = JSONObject()
+        root.put("format", "sharkledger-backup")
+        root.put("version", 4)
+        root.put("exportedAt", System.currentTimeMillis())
+        tables.keys.forEach { table ->
+            root.put(table, tableData.optJSONArray(table) ?: JSONArray())
         }
         return root.toString(2)
     }
@@ -61,6 +73,8 @@ object Backup {
         return try {
             val root = JSONObject(text)
             if (root.optString("format") != "sharkledger-backup") return false
+            val bookArr = root.optJSONArray("book") ?: return false
+            if (bookArr.length() == 0) return false
             val db = repo.db.writableDatabase
             db.beginTransaction()
             try {
@@ -80,32 +94,57 @@ object Backup {
                                 }
                             }
                         }
-                        db.insert(table, null, values)
+                        db.insertOrThrow(table, null, values)
                     }
+                }
+                val hasDefault = db.rawQuery("SELECT COUNT(*) FROM book WHERE is_default=1", null).use {
+                    it.moveToFirst() && it.getInt(0) > 0
+                }
+                if (!hasDefault) {
+                    db.execSQL("UPDATE book SET is_default=1 WHERE id=(SELECT id FROM book ORDER BY sort, id LIMIT 1)")
                 }
                 db.setTransactionSuccessful()
             } finally {
                 db.endTransaction()
             }
-            repo.version.value = repo.version.value + 1
+            repo.notifyChanged()
             true
         } catch (e: Exception) {
             false
         }
     }
 
-    fun toXlsxRows(records: List<RecordItem>): List<List<Xlsx.Cell>> {
+    fun toXlsxRows(
+        records: List<RecordItem>,
+        labelMap: Map<Long, String> = emptyMap()
+    ): List<List<Xlsx.Cell>> {
         val rows = mutableListOf<List<Xlsx.Cell>>()
-        rows += listOf("日期", "时间", "类型", "分类", "金额", "账户", "备注").map { Xlsx.Cell.Text(it) }
+        rows += listOf("日期", "时间", "类型", "分类", "金额", "账户", "转入账户", "标签", "备注")
+            .map { Xlsx.Cell.Text(it) }
         records.forEach { r ->
             val dt = com.sharkledger.app.ui.toLocal(r.occurredAt)
+            val sign = if (r.amount < 0L) "-" else ""
+            val mag = if (r.amount == Long.MIN_VALUE) Long.MAX_VALUE else abs(r.amount)
+            val amountStr = String.format(Locale.US, "%s%d.%02d", sign, mag / 100L, mag % 100L)
+            val categoryText = if (r.type == RecType.TRANSFER) "转账" else r.categoryName.ifBlank { "未分类" }
+            val labelsText = parseIdList(r.labels)
+                .mapNotNull { labelMap[it] }
+                .joinToString(" ") { "#$it" }
             rows += listOf(
                 Xlsx.Cell.Text(dt.toLocalDate().toString()),
-                Xlsx.Cell.Text(String.format("%02d:%02d", dt.hour, dt.minute)),
-                Xlsx.Cell.Text(if (r.type == RecType.INCOME) "收入" else if (r.type == RecType.TRANSFER) "转账" else "支出"),
-                Xlsx.Cell.Text(r.categoryName),
-                Xlsx.Cell.Number(String.format(java.util.Locale.CHINA, "%.2f", r.amount / 100.0)),
+                Xlsx.Cell.Text(String.format(Locale.US, "%02d:%02d", dt.hour, dt.minute)),
+                Xlsx.Cell.Text(
+                    when (r.type) {
+                        RecType.INCOME -> "收入"
+                        RecType.TRANSFER -> "转账"
+                        else -> "支出"
+                    }
+                ),
+                Xlsx.Cell.Text(categoryText),
+                Xlsx.Cell.Number(amountStr),
                 Xlsx.Cell.Text(r.accountName),
+                Xlsx.Cell.Text(if (r.type == RecType.TRANSFER) r.toAccountName else ""),
+                Xlsx.Cell.Text(labelsText),
                 Xlsx.Cell.Text(r.note)
             )
         }

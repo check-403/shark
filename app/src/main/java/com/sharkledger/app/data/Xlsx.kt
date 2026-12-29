@@ -8,6 +8,7 @@ import java.util.zip.ZipOutputStream
 object Xlsx {
 
     fun build(rows: List<List<Cell>>, sheetName: String = "账单"): ByteArray {
+        val safeSheetName = escape(sanitizeSheetName(sheetName))
         val sheet = buildSheet(rows)
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { zip ->
@@ -37,7 +38,7 @@ object Xlsx {
                 "xl/workbook.xml",
                 """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-<sheets><sheet name="$sheetName" sheetId="1" r:id="rId1"/></sheets>
+<sheets><sheet name="$safeSheetName" sheetId="1" r:id="rId1"/></sheets>
 </workbook>"""
             )
             put(
@@ -63,7 +64,7 @@ object Xlsx {
                 when (cell) {
                     is Cell.Text -> sb.append("<c r=\"$ref\" t=\"inlineStr\"><is><t xml:space=\"preserve\">")
                         .append(escape(cell.value)).append("</t></is></c>")
-                    is Cell.Number -> sb.append("<c r=\"$ref\"><v>").append(cell.value).append("</v></c>")
+                    is Cell.Number -> sb.append("<c r=\"$ref\"><v>").append(escape(cell.value)).append("</v></c>")
                 }
             }
             sb.append("</row>")
@@ -83,11 +84,31 @@ object Xlsx {
         return sb.toString()
     }
 
-    private fun escape(s: String): String = s
-        .replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace("\"", "&quot;")
+    private fun sanitizeSheetName(name: String): String {
+        val cleaned = name
+            .replace(Regex("[/\\\\?*\\[\\]:]"), "_")
+            .trim()
+            .take(31)
+        return cleaned.ifBlank { "账单" }
+    }
+
+    private fun escape(s: String): String {
+        val sb = StringBuilder(s.length)
+        for (c in s) {
+            if ((c < '\u0020' && c != '\t' && c != '\n' && c != '\r') || c == '\uFFFE' || c == '\uFFFF') {
+                continue
+            }
+            when (c) {
+                '&' -> sb.append("&amp;")
+                '<' -> sb.append("&lt;")
+                '>' -> sb.append("&gt;")
+                '"' -> sb.append("&quot;")
+                '\'' -> sb.append("&apos;")
+                else -> sb.append(c)
+            }
+        }
+        return sb.toString()
+    }
 
     sealed class Cell {
         data class Text(val value: String) : Cell()

@@ -1,9 +1,11 @@
 package com.sharkledger.app.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,17 +33,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -51,43 +53,69 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.sharkledger.app.data.Security
 import com.sharkledger.app.ui.C
+import kotlinx.coroutines.delay
 import kotlin.math.hypot
 
-/** 3x3 手势九宫格。最少 4 个点，松手即回调。 */
+/** 3x3 手势九宫格。最少 4 个点，松手即回调；自动补齐直连跳过的中间点。 */
 @Composable
 fun PatternLock(
     modifier: Modifier = Modifier,
     minSize: Int = 4,
+    enabled: Boolean = true,
     resetKey: Int = 0,
     onDone: (List<Int>) -> Unit
 ) {
     val selected = remember { mutableStateListOf<Int>() }
     var cursor by remember { mutableStateOf<Offset?>(null) }
+    val currentOnDone by rememberUpdatedState(onDone)
+    val currentEnabled by rememberUpdatedState(enabled)
 
-    LaunchedEffect(resetKey) {
+    LaunchedEffect(resetKey, enabled) {
         selected.clear()
         cursor = null
+    }
+
+    fun appendWithMidpoint(idx: Int) {
+        val prev = selected.lastOrNull()
+        if (prev != null && prev != idx) {
+            val r1 = prev / 3
+            val c1 = prev % 3
+            val r2 = idx / 3
+            val c2 = idx % 3
+            if ((r1 + r2) % 2 == 0 && (c1 + c2) % 2 == 0) {
+                val mid = ((r1 + r2) / 2) * 3 + ((c1 + c2) / 2)
+                if (mid != prev && mid != idx && !selected.contains(mid)) {
+                    selected.add(mid)
+                }
+            }
+        }
+        if (!selected.contains(idx)) selected.add(idx)
     }
 
     Canvas(
         modifier
             .aspectRatio(1f)
+            .alpha(if (enabled) 1f else 0.45f)
             .pointerInput(Unit) {
                 detectDragGestures(
                     onDragStart = { pos ->
+                        if (!currentEnabled) return@detectDragGestures
                         selected.clear()
                         cursor = pos
-                        cellAt(pos, Size(size.width.toFloat(), size.height.toFloat()))?.let { selected.add(it) }
+                        cellAt(pos, Size(size.width.toFloat(), size.height.toFloat()))?.let { appendWithMidpoint(it) }
                     },
                     onDrag = { change, _ ->
+                        if (!currentEnabled) return@detectDragGestures
                         cursor = change.position
-                        cellAt(change.position, Size(size.width.toFloat(), size.height.toFloat()))?.let { idx ->
-                            if (!selected.contains(idx)) selected.add(idx)
-                        }
+                        cellAt(change.position, Size(size.width.toFloat(), size.height.toFloat()))?.let { appendWithMidpoint(it) }
                     },
                     onDragEnd = {
                         cursor = null
-                        if (selected.size >= minSize) onDone(selected.toList())
+                        if (!currentEnabled) {
+                            selected.clear()
+                            return@detectDragGestures
+                        }
+                        if (selected.size >= minSize) currentOnDone(selected.toList())
                         else selected.clear()
                     },
                     onDragCancel = {
@@ -162,19 +190,24 @@ private fun cellAt(pos: Offset, size: Size): Int? {
 fun PinLock(
     modifier: Modifier = Modifier,
     pinLength: Int,
+    enabled: Boolean = true,
+    keyBg: Color = Color.White,
     resetKey: Int = 0,
     onDone: (String) -> Unit
 ) {
     val entered = remember { mutableStateListOf<Char>() }
 
-    LaunchedEffect(resetKey) { entered.clear() }
+    LaunchedEffect(resetKey, pinLength) { entered.clear() }
 
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(
+        modifier.alpha(if (enabled) 1f else 0.45f),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
         Row(horizontalArrangement = Arrangement.spacedBy(15.dp)) {
             repeat(pinLength) { i ->
                 Box(
                     Modifier.size(13.dp).clip(CircleShape)
-                        .background(if (i < entered.size) C.Ink else Color(0xFFE3E3EA))
+                        .background(if (i < entered.size) C.Ink else Color(0xFFD8D8E0))
                 )
             }
         }
@@ -190,12 +223,12 @@ fun PinLock(
             ).forEach { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(26.dp)) {
                     row.forEach { key ->
-                        val enabled = key.isNotEmpty()
+                        val active = enabled && key.isNotEmpty()
                         Box(
                             Modifier.size(64.dp)
                                 .clip(CircleShape)
-                                .background(if (enabled) Color.White else Color.Transparent)
-                                .clickable(enabled = enabled) {
+                                .background(if (key.isNotEmpty()) keyBg else Color.Transparent)
+                                .clickable(enabled = active) {
                                     when {
                                         key == "⌫" ->
                                             if (entered.isNotEmpty()) entered.removeAt(entered.size - 1)
@@ -227,7 +260,7 @@ fun PinLock(
     }
 }
 
-/** 解锁全屏遮罩：PIN 与手势并行，底部互切。 */
+/** 解锁全屏遮罩：拦截返回键与所有底层点击，PIN 与手势并行，支持错误冷却。 */
 @Composable
 fun LockOverlay(
     biometricEnabled: Boolean,
@@ -238,9 +271,36 @@ fun LockOverlay(
     var mode by remember { mutableStateOf(if (Security.hasPin(context)) "pin" else "pattern") }
     var error by remember { mutableStateOf<String?>(null) }
     var resetKey by remember { mutableStateOf(0) }
+    var lockRemaining by remember { mutableStateOf(Security.remainingLockMillis(context)) }
     val canSwitch = Security.hasPin(context) && Security.hasPattern(context)
 
-    Box(Modifier.fillMaxSize().background(Color.White), contentAlignment = Alignment.Center) {
+    BackHandler(enabled = true) {}
+
+    LaunchedEffect(lockRemaining > 0L) {
+        while (true) {
+            val left = Security.remainingLockMillis(context)
+            lockRemaining = left
+            if (left <= 0L) break
+            delay(500L)
+        }
+    }
+
+    val isLockedOut = lockRemaining > 0L
+    val statusText = when {
+        isLockedOut -> "尝试次数过多，请 ${(lockRemaining + 999L) / 1000L} 秒后重试"
+        error != null -> error!!
+        else -> " "
+    }
+
+    Box(
+        Modifier.fillMaxSize()
+            .background(C.Bg)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) {},
+        contentAlignment = Alignment.Center
+    ) {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 44.dp),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -263,23 +323,43 @@ fun LockOverlay(
             Spacer(Modifier.height(26.dp))
 
             if (mode == "pin") {
-                PinLock(pinLength = Security.pinLength(context), resetKey = resetKey) { code ->
+                PinLock(
+                    pinLength = Security.pinLength(context),
+                    enabled = !isLockedOut,
+                    keyBg = Color.White,
+                    resetKey = resetKey
+                ) { code ->
                     if (Security.verifyPin(context, code)) {
+                        Security.resetFailures(context)
                         onUnlocked()
                     } else {
-                        error = "密码不正确，请重试"
+                        val (fails, cooldown) = Security.recordFailure(context)
+                        if (cooldown > 0L) {
+                            lockRemaining = cooldown
+                            error = null
+                        } else {
+                            error = "密码不正确，还可尝试 ${5 - fails} 次"
+                        }
                         resetKey++
                     }
                 }
             } else {
                 PatternLock(
                     modifier = Modifier.fillMaxWidth(0.82f),
+                    enabled = !isLockedOut,
                     resetKey = resetKey
                 ) { seq ->
                     if (Security.verifyPattern(context, seq)) {
+                        Security.resetFailures(context)
                         onUnlocked()
                     } else {
-                        error = "手势不正确，请重试"
+                        val (fails, cooldown) = Security.recordFailure(context)
+                        if (cooldown > 0L) {
+                            lockRemaining = cooldown
+                            error = null
+                        } else {
+                            error = "手势不正确，还可尝试 ${5 - fails} 次"
+                        }
                         resetKey++
                     }
                 }
@@ -287,9 +367,10 @@ fun LockOverlay(
 
             Spacer(Modifier.height(14.dp))
             Text(
-                error ?: " ",
+                statusText,
                 fontSize = 12.sp,
-                color = if (error != null) C.Danger else Color.Transparent
+                color = if (isLockedOut || error != null) C.Danger else Color.Transparent,
+                textAlign = TextAlign.Center
             )
 
             if (biometricEnabled) {
@@ -315,6 +396,123 @@ fun LockOverlay(
                         color = C.Ink2, fontSize = 13.sp
                     )
                 }
+            }
+        }
+    }
+}
+
+/** 修改/关闭安全锁前的身份核验弹窗，复用 PIN 与手势及冷却限制。 */
+@Composable
+fun VerifyLockDialog(
+    title: String,
+    onDismiss: () -> Unit,
+    onVerified: () -> Unit
+) {
+    val context = LocalContext.current
+    var mode by remember { mutableStateOf(if (Security.hasPin(context)) "pin" else "pattern") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var resetKey by remember { mutableStateOf(0) }
+    var lockRemaining by remember { mutableStateOf(Security.remainingLockMillis(context)) }
+    val canSwitch = Security.hasPin(context) && Security.hasPattern(context)
+
+    LaunchedEffect(lockRemaining > 0L) {
+        while (true) {
+            val left = Security.remainingLockMillis(context)
+            lockRemaining = left
+            if (left <= 0L) break
+            delay(500L)
+        }
+    }
+
+    val isLockedOut = lockRemaining > 0L
+    val statusText = when {
+        isLockedOut -> "尝试次数过多，请 ${(lockRemaining + 999L) / 1000L} 秒后重试"
+        error != null -> error!!
+        else -> " "
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Column(
+            Modifier.fillMaxWidth(0.88f).clip(RoundedCornerShape(20.dp)).background(Color.White)
+                .padding(vertical = 24.dp, horizontal = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = C.Ink)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                if (mode == "pin") "请输入当前 PIN 码" else "请绘制当前手势密码",
+                fontSize = 12.sp,
+                color = C.Ink3
+            )
+            Spacer(Modifier.height(18.dp))
+
+            if (mode == "pin") {
+                PinLock(
+                    pinLength = Security.pinLength(context),
+                    enabled = !isLockedOut,
+                    keyBg = C.IconCircle,
+                    resetKey = resetKey
+                ) { code ->
+                    if (Security.verifyPin(context, code)) {
+                        Security.resetFailures(context)
+                        onVerified()
+                    } else {
+                        val (fails, cooldown) = Security.recordFailure(context)
+                        if (cooldown > 0L) {
+                            lockRemaining = cooldown
+                            error = null
+                        } else {
+                            error = "密码不正确，还可尝试 ${5 - fails} 次"
+                        }
+                        resetKey++
+                    }
+                }
+            } else {
+                PatternLock(
+                    modifier = Modifier.fillMaxWidth(0.8f),
+                    enabled = !isLockedOut,
+                    resetKey = resetKey
+                ) { seq ->
+                    if (Security.verifyPattern(context, seq)) {
+                        Security.resetFailures(context)
+                        onVerified()
+                    } else {
+                        val (fails, cooldown) = Security.recordFailure(context)
+                        if (cooldown > 0L) {
+                            lockRemaining = cooldown
+                            error = null
+                        } else {
+                            error = "手势不正确，还可尝试 ${5 - fails} 次"
+                        }
+                        resetKey++
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            Text(
+                statusText,
+                fontSize = 12.sp,
+                color = if (isLockedOut || error != null) C.Danger else Color.Transparent,
+                textAlign = TextAlign.Center
+            )
+            Row {
+                if (canSwitch) {
+                    TextButton(onClick = {
+                        mode = if (mode == "pin") "pattern" else "pin"
+                        error = null
+                        resetKey++
+                    }) {
+                        Text(
+                            if (mode == "pin") "改用手势验证" else "改用 PIN 验证",
+                            color = C.Ink2, fontSize = 13.sp
+                        )
+                    }
+                }
+                TextButton(onClick = onDismiss) { Text("取消", color = C.Ink2, fontSize = 13.sp) }
             }
         }
     }
@@ -363,7 +561,8 @@ fun PinSetupDialog(
                         Text(
                             "$n 位",
                             fontSize = 12.sp,
-                            color = if (selected) Color.White else C.Ink2,
+                            color = if (selected) C.Ink else C.Ink2,
+                            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(20.dp))
                                 .background(if (selected) C.Brand else C.Bg)
@@ -382,11 +581,15 @@ fun PinSetupDialog(
                 Spacer(Modifier.height(32.dp))
             }
 
-            PinLock(pinLength = first?.length ?: len, resetKey = resetKey) { code ->
+            PinLock(
+                pinLength = first?.length ?: len,
+                keyBg = C.IconCircle,
+                resetKey = resetKey
+            ) { code ->
                 if (first == null) {
                     first = code
                     error = null
-                    resetKey++ // 清空键盘，进入确认输入
+                    resetKey++
                 } else if (first == code) {
                     onDone(code)
                 } else {

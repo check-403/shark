@@ -126,12 +126,16 @@ fun RecordsScreen(
                 runCatching {
                     val names = parseIdList(r.labels).mapNotNull { labelMap[it] }
                     val bmp = RecordCard.render(r, bookName, names)
-                    val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
-                    ShareImage.save(context, "sharkledger-record-$stamp.png", bmp)
+                    try {
+                        val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
+                        ShareImage.save(context, "sharkledger-record-$stamp.png", bmp)
+                    } finally {
+                        bmp.recycle()
+                    }
                 }.getOrNull()
             }
             sharingId = null
-            if (uri == null) shareMsg = "生成分享图失败，请重试" else ShareImage.share(context, uri)
+            if (uri == null) shareMsg = "生成分享图失败，请重试" else ShareImage.share(context, uri, "分享记账卡片")
         }
     }
 
@@ -287,7 +291,11 @@ fun RecordsScreen(
             title = { Text("这笔记录") },
             text = { Text("${rec.categoryName}  ${money(rec.amount)}  ${timeText(rec.occurredAt)}") },
             confirmButton = {
-                TextButton(onClick = { repo.deleteRecord(rec.id); pendingDelete = null }) {
+                TextButton(onClick = {
+                    val id = rec.id
+                    pendingDelete = null
+                    scope.launch(Dispatchers.IO) { repo.deleteRecord(id) }
+                }) {
                     Text("删除", color = C.Danger)
                 }
             },
@@ -299,22 +307,26 @@ fun RecordsScreen(
 
     pendingTemplate?.let { rec ->
         TextInputDialog(
-            "存为模板",
-            rec.categoryName,
-            "模板名称"
-        ) { name ->
-            repo.addTemplate(
-                name = name.ifBlank { rec.categoryName },
-                type = rec.type,
-                categoryId = rec.categoryId,
-                accountId = rec.accountId,
-                amount = rec.amount,
-                note = rec.note,
-                bookId = rec.bookId,
-                labels = rec.labels
-            )
-            pendingTemplate = null
-        }
+            title = "存为模板",
+            initial = rec.categoryName,
+            placeholder = "模板名称",
+            onDismiss = { pendingTemplate = null },
+            onConfirm = { name ->
+                pendingTemplate = null
+                scope.launch(Dispatchers.IO) {
+                    repo.addTemplate(
+                        name = name.ifBlank { rec.categoryName },
+                        type = rec.type,
+                        categoryId = rec.categoryId,
+                        accountId = rec.accountId,
+                        amount = rec.amount,
+                        note = rec.note,
+                        bookId = rec.bookId,
+                        labels = rec.labels
+                    )
+                }
+            }
+        )
     }
 }
 

@@ -136,8 +136,8 @@ fun CalendarScreen(onBack: () -> Unit) {
                             if (dayNum in 1..ym.lengthOfMonth()) {
                                 val date = ym.atDay(dayNum)
                                 val recs = dayMap[date].orEmpty()
-                                val expense = recs.filter { it.type == RecType.EXPENSE }.sumOf { it.amount }
-                                val income = recs.filter { it.type == RecType.INCOME }.sumOf { it.amount }
+                                val expense = recs.filter { it.type == RecType.EXPENSE && !it.excluded }.sumOf { it.amount }
+                                val income = recs.filter { it.type == RecType.INCOME && !it.excluded }.sumOf { it.amount }
                                 val isSel = date == selected
                                 val isToday = date == LocalDate.now()
                                 Column(
@@ -196,8 +196,8 @@ fun CalendarScreen(onBack: () -> Unit) {
                         color = C.Ink
                     )
                     Spacer(Modifier.weight(1f))
-                    val e = selectedRecords.filter { it.type == RecType.EXPENSE }.sumOf { it.amount }
-                    val i = selectedRecords.filter { it.type == RecType.INCOME }.sumOf { it.amount }
+                    val e = selectedRecords.filter { it.type == RecType.EXPENSE && !it.excluded }.sumOf { it.amount }
+                    val i = selectedRecords.filter { it.type == RecType.INCOME && !it.excluded }.sumOf { it.amount }
                     Text("支 ${money(e)}", fontSize = 11.sp, color = C.Ink3)
                     Spacer(Modifier.width(10.dp))
                     Text("收 ${money(i)}", fontSize = 11.sp, color = C.Ink3)
@@ -208,20 +208,33 @@ fun CalendarScreen(onBack: () -> Unit) {
                     }
                 } else {
                     selectedRecords.forEach { r ->
+                        val isTransfer = r.type == RecType.TRANSFER
                         Row(
                             Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            CategoryBadge(r.categoryIcon, size = 34)
+                            CategoryBadge(if (isTransfer) "transfer" else r.categoryIcon, size = 34)
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(r.categoryName, fontSize = 14.sp, color = C.Ink)
-                                if (r.note.isNotBlank()) Text(r.note, fontSize = 11.sp, color = C.Ink3)
+                                Text(if (isTransfer) "转账" else r.categoryName, fontSize = 14.sp, color = C.Ink)
+                                val sub = if (isTransfer) {
+                                    "${r.accountName} → ${r.toAccountName.ifBlank { "?" }}" +
+                                        if (r.note.isNotBlank()) " · ${r.note}" else ""
+                                } else r.note
+                                if (sub.isNotBlank()) Text(sub, fontSize = 11.sp, color = C.Ink3, maxLines = 1)
                             }
                             Text(
-                                (if (r.type == RecType.INCOME) "+" else "-") + money(r.amount, symbol = false),
+                                when (r.type) {
+                                    RecType.INCOME -> "+${money(r.amount, symbol = false)}"
+                                    RecType.TRANSFER -> money(r.amount, symbol = false)
+                                    else -> "-${money(r.amount, symbol = false)}"
+                                },
                                 fontSize = 15.sp,
-                                color = if (r.type == RecType.INCOME) C.Income else C.Ink
+                                color = when (r.type) {
+                                    RecType.INCOME -> C.Income
+                                    RecType.TRANSFER -> C.Ink2
+                                    else -> C.Ink
+                                }
                             )
                         }
                     }

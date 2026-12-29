@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sharkledger.app.data.Account
+import com.sharkledger.app.data.Asset
 import com.sharkledger.app.data.MonthSummary
 import com.sharkledger.app.ui.C
 import com.sharkledger.app.ui.LocalRepo
@@ -51,6 +52,7 @@ import java.time.YearMonth
 fun DiscoverScreen(
     onOpenBudget: () -> Unit,
     onOpenAccounts: () -> Unit,
+    onOpenAssets: () -> Unit,
     onOpenCalendar: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenChart: () -> Unit,
@@ -68,9 +70,11 @@ fun DiscoverScreen(
     }
     val accounts = rememberData(initial = emptyList<Account>()) { repo.accounts() }
     val balances = rememberData(accounts, initial = emptyMap<Long, Long>()) { repo.accountBalances() }
+    val assets = rememberData(initial = emptyList<Asset>()) { repo.assets() }
 
-    val assetTotal = accounts.filter { it.type != 2 }.sumOf { balances[it.id] ?: 0L }
-    val debtTotal = accounts.filter { it.type == 2 }.sumOf { -(balances[it.id] ?: 0L) }
+    val accountAsset = accounts.sumOf { (balances[it.id] ?: 0L).coerceAtLeast(0L) }
+    val debtTotal = accounts.sumOf { (-(balances[it.id] ?: 0L)).coerceAtLeast(0L) }
+    val assetTotal = accountAsset + assets.sumOf { it.value }
     val net = assetTotal - debtTotal
 
     Column(Modifier.fillMaxSize().background(C.Bg)) {
@@ -126,7 +130,7 @@ fun DiscoverScreen(
 
             Column(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White)
-                    .clickable { onOpenAccounts() }.padding(16.dp)
+                    .clickable { onOpenAssets() }.padding(16.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("资产管家", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = C.Ink)
@@ -161,7 +165,7 @@ fun DiscoverScreen(
                     Triple("搜索", Icons.Outlined.Search, onOpenSearch),
                     Triple("年度账单", Icons.Outlined.Description, onOpenYearBill),
                     Triple("预算", Icons.Outlined.TrendingUp, onOpenBudget),
-                    Triple("资产", Icons.Outlined.AccountBalanceWallet, onOpenAccounts)
+                    Triple("资产", Icons.Outlined.AccountBalanceWallet, onOpenAssets)
                 )
                 tools.chunked(4).forEach { row ->
                     Row(Modifier.fillMaxWidth()) {

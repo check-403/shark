@@ -30,7 +30,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,14 +69,15 @@ private val ASSET_ICONS = listOf(
 @Composable
 fun AssetScreen(onBack: () -> Unit, onOpenAccounts: () -> Unit) {
     val repo = LocalRepo.current
+    val scope = rememberCoroutineScope()
     val accounts = rememberData(initial = emptyList<com.sharkledger.app.data.Account>()) { repo.accounts() }
     val balances = rememberData(accounts, initial = emptyMap<Long, Long>()) { repo.accountBalances() }
     val assets = rememberData(initial = emptyList<Asset>()) { repo.assets() }
     var adding by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Asset?>(null) }
 
-    val accountAsset = accounts.filter { it.type != 2 }.sumOf { balances[it.id] ?: 0L }
-    val debt = accounts.filter { it.type == 2 }.sumOf { -(balances[it.id] ?: 0L) }
+    val accountAsset = accounts.sumOf { (balances[it.id] ?: 0L).coerceAtLeast(0L) }
+    val debt = accounts.sumOf { (-(balances[it.id] ?: 0L)).coerceAtLeast(0L) }
     val accountNet = accountAsset - debt
     val extraAsset = assets.sumOf { it.value }
 
@@ -193,18 +197,23 @@ fun AssetScreen(onBack: () -> Unit, onOpenAccounts: () -> Unit) {
 
     if (adding) {
         AssetEditDialog(asset = null, onCancel = { adding = false }) { name, icon, value, note ->
-            repo.addAsset(name, icon, value, note)
             adding = false
+            scope.launch(Dispatchers.IO) { repo.addAsset(name, icon, value, note) }
         }
     }
     editing?.let { a ->
         AssetEditDialog(
             asset = a,
-            onDelete = { repo.deleteAsset(a.id); editing = null },
+            onDelete = {
+                val id = a.id
+                editing = null
+                scope.launch(Dispatchers.IO) { repo.deleteAsset(id) }
+            },
             onCancel = { editing = null }
         ) { name, icon, value, note ->
-            repo.updateAsset(a.id, name, icon, value, note)
+            val id = a.id
             editing = null
+            scope.launch(Dispatchers.IO) { repo.updateAsset(id, name, icon, value, note) }
         }
     }
 }
@@ -256,7 +265,9 @@ private fun AssetEditDialog(
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = amountText,
-                    onValueChange = { amountText = it },
+                    onValueChange = { v ->
+                        if (v.isEmpty() || v.matches(Regex("^\\d{0,9}(\\.\\d{0,2})?$"))) amountText = v
+                    },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     placeholder = { Text("当前估值（元）", fontSize = 13.sp) }

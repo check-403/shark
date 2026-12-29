@@ -27,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,17 +46,21 @@ import com.sharkledger.app.ui.C
 import com.sharkledger.app.ui.CategoryBadge
 import com.sharkledger.app.ui.LocalRepo
 import com.sharkledger.app.ui.SubPageBar
+import com.sharkledger.app.ui.centsToInput
 import com.sharkledger.app.ui.money
 import com.sharkledger.app.ui.monthKey
 import com.sharkledger.app.ui.monthRange
+import com.sharkledger.app.ui.parseAmountToCents
 import com.sharkledger.app.ui.rememberData
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import java.time.YearMonth
-import kotlin.math.roundToLong
 
 @Composable
 fun BudgetScreen(onBack: () -> Unit) {
     val repo = LocalRepo.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var ym by remember { mutableStateOf(YearMonth.now()) }
     var editTotal by remember { mutableStateOf(false) }
     var editCat by remember { mutableStateOf<Category?>(null) }
@@ -191,51 +196,78 @@ fun BudgetScreen(onBack: () -> Unit) {
     }
 
     if (editTotal) {
-        AmountDialog("设置总预算", totalBudget) { cents ->
-            repo.setBudget(bookId, 0L, month, cents)
-            BudgetAlertPrefs.clear(context)
-            editTotal = false
-        }
+        AmountDialog(
+            title = "设置总预算",
+            initial = totalBudget,
+            onDismiss = { editTotal = false },
+            onSave = { cents ->
+                editTotal = false
+                scope.launch(Dispatchers.IO) {
+                    val targetBookId = if (bookId > 0L) bookId else repo.defaultBookId()
+                    repo.setBudget(targetBookId, 0L, month, cents)
+                    BudgetAlertPrefs.clear(context)
+                }
+            }
+        )
     }
     editCat?.let { cat ->
         val cur = budgets.firstOrNull { it.categoryId == cat.id }?.amount ?: 0L
-        AmountDialog("${cat.name} 预算", cur) { cents ->
-            repo.setBudget(bookId, cat.id, month, cents)
-            BudgetAlertPrefs.clear(context)
-            editCat = null
-        }
+        AmountDialog(
+            title = "${cat.name} 预算",
+            initial = cur,
+            onDismiss = { editCat = null },
+            onSave = { cents ->
+                editCat = null
+                scope.launch(Dispatchers.IO) {
+                    val targetBookId = if (bookId > 0L) bookId else repo.defaultBookId()
+                    repo.setBudget(targetBookId, cat.id, month, cents)
+                    BudgetAlertPrefs.clear(context)
+                }
+            }
+        )
     }
 }
 
 @Composable
-private fun AmountDialog(title: String, initial: Long, onDone: (Long) -> Unit) {
-    var text by remember {
-        mutableStateOf(if (initial <= 0) "" else String.format(java.util.Locale.CHINA, "%.2f", initial / 100.0))
-    }
+private fun AmountDialog(
+    title: String,
+    initial: Long,
+    onDismiss: () -> Unit,
+    onSave: (Long) -> Unit
+) {
+    var text by remember(initial) { mutableStateOf(centsToInput(initial)) }
     AlertDialog(
-        onDismissRequest = { onDone(0) },
+        onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            androidx.compose.material3.OutlinedTextField(
-                value = text,
-                onValueChange = { v ->
-                    if (v.isEmpty() || v.matches(Regex("^\\d{0,9}(\\.\\d{0,2})?$"))) text = v
-                },
-                singleLine = true,
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal
-                ),
-                placeholder = { Text("0.00", fontSize = 13.sp) }
-            )
+            Column {
+                androidx.compose.material3.OutlinedTextField(
+                    value = text,
+                    onValueChange = { v ->
+                        if (v.isEmpty() || v.matches(Regex("^\\d{0,9}(\\.\\d{0,2})?$"))) text = v
+                    },
+                    singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal
+                    ),
+                    placeholder = { Text("0.00", fontSize = 13.sp) }
+                )
+                if (initial > 0L) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "清除这项预算",
+                        fontSize = 12.sp,
+                        color = C.Danger,
+                        modifier = Modifier.clickable { onSave(0L) }.padding(vertical = 4.dp)
+                    )
+                }
+            }
         },
         confirmButton = {
-            TextButton(onClick = {
-                val yuan = text.toDoubleOrNull() ?: 0.0
-                onDone((yuan * 100).roundToLong())
-            }) { Text("保存", color = C.Ink) }
+            TextButton(onClick = { onSave(parseAmountToCents(text)) }) { Text("保存", color = C.Ink) }
         },
         dismissButton = {
-            TextButton(onClick = { onDone(0) }) { Text("清除", color = C.Ink2) }
+            TextButton(onClick = onDismiss) { Text("取消", color = C.Ink2) }
         }
     )
 }

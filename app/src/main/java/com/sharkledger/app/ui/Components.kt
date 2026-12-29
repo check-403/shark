@@ -31,7 +31,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -58,7 +57,7 @@ val LocalRepo = compositionLocalOf<Repo> { error("Repo not provided") }
 fun <T> rememberData(vararg keys: Any?, initial: T, block: () -> T): T {
     val repo = LocalRepo.current
     val version = repo.version.collectAsState().value
-    var value by remember(version, *keys) { mutableStateOf(initial) }
+    var value by remember { mutableStateOf(initial) }
     LaunchedEffect(version, *keys) {
         value = withContext(Dispatchers.IO) { block() }
     }

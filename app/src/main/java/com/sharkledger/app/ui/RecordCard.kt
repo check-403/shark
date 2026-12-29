@@ -9,6 +9,7 @@ import android.graphics.Typeface
 import com.sharkledger.app.data.RecType
 import com.sharkledger.app.data.RecordItem
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /** 单笔流水的分享卡片，1080x1200，纯 Canvas 绘制。 */
 object RecordCard {
@@ -23,7 +24,7 @@ object RecordCard {
     private val income = Color.parseColor("#0E9F6E")
     private val card = Color.parseColor("#FAFAFB")
 
-    private val dateFmt = DateTimeFormatter.ofPattern("yyyy年M月d日 EEEE HH:mm")
+    private val dateFmt = DateTimeFormatter.ofPattern("yyyy年M月d日 EEEE HH:mm", Locale.CHINA)
 
     fun render(record: RecordItem, bookName: String, labelNames: List<String>): Bitmap {
         val isTransfer = record.type == RecType.TRANSFER

@@ -129,19 +129,23 @@ fun ChartScreen(onBack: () -> Unit, onOpenCategory: (Long) -> Unit) {
                     val maxSingle = monthRecords.filter { it.type == RecType.EXPENSE }
                         .maxOfOrNull { it.amount } ?: 0L
                     val bmp = ReportCard.render(ymNow, monthSummary, cats, days, monthRecords.size, maxSingle)
-                    val stamp = LocalDateTime.now()
-                        .format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
-                    ShareImage.save(context, "sharkledger-report-$stamp.png", bmp)
+                    try {
+                        val stamp = LocalDateTime.now()
+                            .format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
+                        ShareImage.save(context, "sharkledger-report-$stamp.png", bmp)
+                    } finally {
+                        bmp.recycle()
+                    }
                 }.getOrNull()
             }
             sharing = false
-            if (uri == null) message = "生成卡片失败，请重试" else ShareImage.share(context, uri)
+            if (uri == null) message = "生成卡片失败，请重试" else ShareImage.share(context, uri, "分享月度账单")
         }
     }
 
     val values = remember(records, type, range) {
         val arr = LongArray(labels.size)
-        records.filter { it.type == type }.forEach { r ->
+        records.filter { it.type == type && !it.excluded }.forEach { r ->
             val d = toLocal(r.occurredAt).toLocalDate()
             val idx = when (range) {
                 0 -> java.time.temporal.ChronoUnit.DAYS.between(fromDate, d).toInt()
@@ -254,22 +258,41 @@ fun ChartScreen(onBack: () -> Unit, onOpenCategory: (Long) -> Unit) {
                         DimToggle(dim) { dim = it }
                     }
                     Spacer(Modifier.height(14.dp))
+                    val pctBase = if (dim == 0) total else totals.sumOf { it.total }
+                    val topTotals = totals.take(5)
+                    val otherSum = totals.drop(5).sumOf { it.total }
+                    val donutSlices = buildList {
+                        topTotals.forEachIndexed { i, t -> add(t.total to CHART_COLORS[i % CHART_COLORS.size]) }
+                        if (otherSum > 0L) add(otherSum to CHART_COLORS[5 % CHART_COLORS.size])
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         DonutChart(
-                            slices = totals.take(6).mapIndexed { i, t -> t.total to CHART_COLORS[i % CHART_COLORS.size] },
+                            slices = donutSlices,
                             centerTop = "共",
                             centerBottom = money(total),
                             modifier = Modifier.size(132.dp)
                         )
                         Spacer(Modifier.width(16.dp))
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                            totals.take(5).forEachIndexed { i, t ->
+                            topTotals.forEachIndexed { i, t ->
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(CHART_COLORS[i % CHART_COLORS.size]))
                                     Spacer(Modifier.width(7.dp))
                                     Text(t.name, fontSize = 12.sp, color = C.Ink2, modifier = Modifier.weight(1f))
                                     Text(
-                                        "${(t.total * 100 / total.coerceAtLeast(1))}%",
+                                        "${(t.total * 100 / pctBase.coerceAtLeast(1L))}%",
+                                        fontSize = 12.sp,
+                                        color = C.Ink3
+                                    )
+                                }
+                            }
+                            if (otherSum > 0L) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(CHART_COLORS[5 % CHART_COLORS.size]))
+                                    Spacer(Modifier.width(7.dp))
+                                    Text("其他", fontSize = 12.sp, color = C.Ink2, modifier = Modifier.weight(1f))
+                                    Text(
+                                        "${(otherSum * 100 / pctBase.coerceAtLeast(1L))}%",
                                         fontSize = 12.sp,
                                         color = C.Ink3
                                     )

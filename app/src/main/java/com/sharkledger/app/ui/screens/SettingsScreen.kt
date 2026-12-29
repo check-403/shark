@@ -1,6 +1,5 @@
 package com.sharkledger.app.ui.screens
 
-import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -16,18 +15,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,18 +37,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sharkledger.app.data.AutoBackup
 import com.sharkledger.app.data.Backup
 import com.sharkledger.app.data.Downloads
+import com.sharkledger.app.data.Security
 import com.sharkledger.app.data.Xlsx
 import com.sharkledger.app.ui.C
-import com.sharkledger.app.ui.appVersion
 import com.sharkledger.app.ui.HLine
 import com.sharkledger.app.ui.LocalRepo
 import com.sharkledger.app.ui.SubPageBar
+import com.sharkledger.app.ui.appVersion
 import com.sharkledger.app.ui.monthRange
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -68,44 +66,51 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSecurity: () -> Unit) {
     var backupList by remember { mutableStateOf<List<AutoBackup.BackupFile>>(emptyList()) }
     var showList by remember { mutableStateOf(false) }
     var pendingRestore by remember { mutableStateOf<AutoBackup.BackupFile?>(null) }
+    var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
 
     fun exportExcel() {
-        runCatching {
-            val (f, t) = monthRange(YearMonth.now())
-            val records = repo.recordsBetween(repo.defaultBookId(), f, t)
-            val name = "账单-${YearMonth.now()}.xlsx"
-            val bytes = Xlsx.build(Backup.toXlsxRows(records), "本月账单")
-            val saved = Downloads.save(
-                context, name,
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", bytes
-            )
-            if (saved != null) "已导出 ${records.size} 条记录到「下载」" else "导出失败"
-        }.onSuccess { message = it }.onFailure { message = "导出失败：${it.message}" }
+        scope.launch {
+            message = withContext(Dispatchers.IO) {
+                runCatching {
+                    val (f, t) = monthRange(YearMonth.now())
+                    val records = repo.recordsBetween(repo.defaultBookId(), f, t)
+                    val labelMap = repo.labelMap()
+                    val name = "账单-${YearMonth.now()}.xlsx"
+                    val bytes = Xlsx.build(Backup.toXlsxRows(records, labelMap), "本月账单")
+                    val saved = Downloads.save(
+                        context, name,
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", bytes
+                    )
+                    if (saved != null) "已导出 ${records.size} 条记录到「下载」" else "导出失败"
+                }.getOrElse { "导出失败：${it.message}" }
+            }
+        }
     }
 
     fun doBackup() {
-        runCatching {
-            val json = Backup.export(repo)
-            val name = "sharkledger-backup-${java.time.LocalDate.now()}.json"
-            val saved = Downloads.save(context, name, "application/json", json.toByteArray())
-            if (saved != null) "备份已保存到「下载」" else "备份失败"
-        }.onSuccess { message = it }.onFailure { message = "备份失败：${it.message}" }
+        scope.launch {
+            message = withContext(Dispatchers.IO) {
+                runCatching {
+                    val json = Backup.export(repo)
+                    val name = "sharkledger-backup-${java.time.LocalDate.now()}.json"
+                    val saved = Downloads.save(context, name, "application/json", json.toByteArray())
+                    if (saved != null) "备份已保存到「下载」" else "备份失败"
+                }.getOrElse { "备份失败：${it.message}" }
+            }
+        }
     }
 
     val restoreFile = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
-            runCatching {
-                val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
-                if (Backup.import(repo, text)) "恢复成功" else "文件格式不正确"
-            }.onSuccess { message = it }.onFailure { message = "恢复失败：${it.message}" }
+            pendingImportUri = uri
         }
     }
 
     Column(Modifier.fillMaxSize().background(C.Bg)) {
         SubPageBar("设置", onBack)
-        Column(Modifier.fillSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
 
             GroupTitle("安全")
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White)) {
@@ -151,12 +156,18 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSecurity: () -> Unit) {
                 SettingRow("备份全部数据（JSON）") { doBackup() }
                 HLine()
                 SettingRow("从自动备份恢复") {
-                    backupList = AutoBackup.recent(context)
-                    if (backupList.isEmpty()) message = "还没有自动备份，退出应用后会自动生成"
-                    else showList = true
+                    scope.launch {
+                        val list = withContext(Dispatchers.IO) { AutoBackup.recent(context) }
+                        backupList = list
+                        if (list.isEmpty()) message = "还没有自动备份，退出应用后会自动生成"
+                        else showList = true
+                    }
                 }
                 HLine()
-                SettingRow("从备份恢复") { restoreFile.launch(arrayOf("application/json", "*/*")) }
+                SettingRow("从备份恢复") {
+                    Security.suppressNextLock()
+                    restoreFile.launch(arrayOf("application/json", "*/*"))
+                }
             }
 
             Spacer(Modifier.height(16.dp))
@@ -235,19 +246,47 @@ fun SettingsScreen(onBack: () -> Unit, onOpenSecurity: () -> Unit) {
         )
     }
 
+    pendingImportUri?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { pendingImportUri = null },
+            title = { Text("确认从所选文件恢复") },
+            text = {
+                Text(
+                    "当前数据会被所选备份完全覆盖，恢复后无法撤销。",
+                    fontSize = 13.sp, color = C.Ink2
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingImportUri = null
+                    scope.launch {
+                        message = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val text = context.contentResolver.openInputStream(uri)
+                                    ?.bufferedReader()?.use { it.readText() } ?: ""
+                                if (Backup.import(repo, text)) "恢复成功" else "文件格式不正确或缺少账本数据"
+                            }.getOrElse { "恢复失败：${it.message}" }
+                        }
+                    }
+                }) { Text("恢复", color = C.Danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingImportUri = null }) { Text("取消", color = C.Ink2) }
+            }
+        )
+    }
+
     message?.let {
-        androidx.compose.material3.AlertDialog(
+        AlertDialog(
             onDismissRequest = { message = null },
             title = { Text("提示") },
             text = { Text(it, fontSize = 13.sp) },
             confirmButton = {
-                androidx.compose.material3.TextButton(onClick = { message = null }) { Text("好", color = C.Ink) }
+                TextButton(onClick = { message = null }) { Text("好", color = C.Ink) }
             }
         )
     }
 }
-
-private fun Modifier.fillSize(): Modifier = this.then(Modifier.fillMaxSize())
 
 @Composable
 private fun GroupTitle(text: String) {

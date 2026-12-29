@@ -5,12 +5,13 @@ import android.content.Context
 import android.os.Build
 import android.provider.MediaStore
 import java.io.File
+import java.security.MessageDigest
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 /**
- * 自动备份：数据指纹变化后，离开应用即写一份 JSON 到系统「下载」，只保留最近 [KEEP] 份。
- * 指纹 = 记录条数 + 最后修改时间，因此同一份数据不会重复备份。
+ * 自动备份：全库数据指纹变化后，离开应用即写一份 JSON 到系统「下载」，只保留最近 [KEEP] 份。
+ * 指纹 = 全部 9 张表规范化 JSON 的 SHA-256，因此任意表的增删改都会触发备份，且无变化时不重复写入。
  */
 object AutoBackup {
 
@@ -21,6 +22,8 @@ object AutoBackup {
 
     const val KEEP = 7
     private const val PREFIX = "sharkledger-auto-"
+
+    private val lock = Any()
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREF, Context.MODE_PRIVATE)
@@ -33,23 +36,28 @@ object AutoBackup {
 
     fun lastAt(context: Context): Long = prefs(context).getLong(KEY_LAST_AT, 0L)
 
-    /** 轻量指纹：记录条数 + 最后修改时间，用来判断数据是否变过。 */
-    fun fingerprint(repo: Repo): String =
-        "${repo.recordCount(repo.defaultBookId())}:${repo.maxUpdatedAt()}"
+    /** 全库指纹：基于全部表的确定性 JSON 计算 SHA-256。 */
+    fun fingerprint(repo: Repo): String = sha256(Backup.exportTables(repo).toString())
+
+    private fun sha256(raw: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
 
     /** 返回 true 表示本次确实写了文件。force 用于「立即备份」。 */
-    fun maybeRun(context: Context, repo: Repo, force: Boolean = false): Boolean {
+    fun maybeRun(context: Context, repo: Repo, force: Boolean = false): Boolean = synchronized(lock) {
         if (!force && !isEnabled(context)) return false
-        val now = System.currentTimeMillis()
-        val fp = fingerprint(repo)
+        val tableData = runCatching { Backup.exportTables(repo) }.getOrNull() ?: return false
+        val fp = sha256(tableData.toString())
         if (!force && fp == prefs(context).getString(KEY_LAST_FP, null)) return false
-        val json = runCatching { Backup.export(repo) }.getOrNull() ?: return false
+        val now = System.currentTimeMillis()
+        val json = runCatching { Backup.export(repo, tableData) }.getOrNull() ?: return false
         val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
         val name = "$PREFIX$stamp.json"
         val saved = Downloads.save(context, name, "application/json", json.toByteArray()) ?: return false
         prefs(context).edit().putLong(KEY_LAST_AT, now).putString(KEY_LAST_FP, fp).apply()
         prune(context, KEEP)
-        return saved.isNotEmpty()
+        saved.isNotEmpty()
     }
 
     private fun prune(context: Context, keep: Int) {

@@ -3,7 +3,6 @@ package com.sharkledger.app.ui.screens
 import androidx.biometric.BiometricManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,8 +14,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.Gesture
 import androidx.compose.material.icons.outlined.Fingerprint
+import androidx.compose.material.icons.outlined.Gesture
 import androidx.compose.material.icons.outlined.Password
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
@@ -32,13 +31,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sharkledger.app.data.Security
 import com.sharkledger.app.ui.C
 import com.sharkledger.app.ui.HLine
 import com.sharkledger.app.ui.SubPageBar
+
+private enum class PendingSecurityAction {
+    DISABLE_LOCK,
+    EDIT_PATTERN,
+    EDIT_PIN
+}
 
 @Composable
 fun SecurityScreen(onBack: () -> Unit) {
@@ -49,12 +53,29 @@ fun SecurityScreen(onBack: () -> Unit) {
     var hasPin by remember { mutableStateOf(Security.hasPin(context)) }
     var setupPattern by remember { mutableStateOf(false) }
     var setupPin by remember { mutableStateOf(false) }
+    var pendingVerify by remember { mutableStateOf<PendingSecurityAction?>(null) }
     var hint by remember { mutableStateOf<String?>(null) }
 
     val biometricSupported = remember {
         BiometricManager.from(context)
             .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) ==
             BiometricManager.BIOMETRIC_SUCCESS
+    }
+
+    fun requireVerifyOrRun(action: PendingSecurityAction, runImmediately: () -> Unit) {
+        if (Security.isEffectivelyEnabled(context)) {
+            pendingVerify = action
+        } else {
+            runImmediately()
+        }
+    }
+
+    fun performDisableLock() {
+        Security.setEnabled(context, false)
+        Security.setBiometric(context, false)
+        enabled = false
+        biometric = false
+        hint = "安全锁已关闭"
     }
 
     Column(Modifier.fillMaxSize().background(C.Bg)) {
@@ -86,14 +107,12 @@ fun SecurityScreen(onBack: () -> Unit) {
                                     Security.setEnabled(context, true)
                                     enabled = true
                                 } else {
-                                    // 什么凭据都没有：先设 PIN
                                     setupPin = true
                                 }
                             } else {
-                                Security.setEnabled(context, false)
-                                Security.setBiometric(context, false)
-                                enabled = false
-                                biometric = false
+                                requireVerifyOrRun(PendingSecurityAction.DISABLE_LOCK) {
+                                    performDisableLock()
+                                }
                             }
                         },
                         colors = SwitchDefaults.colors(checkedTrackColor = C.Brand)
@@ -104,7 +123,15 @@ fun SecurityScreen(onBack: () -> Unit) {
 
                 Row(
                     Modifier.fillMaxWidth()
-                        .clickable { setupPattern = true }
+                        .clickable {
+                            if (hasPattern) {
+                                requireVerifyOrRun(PendingSecurityAction.EDIT_PATTERN) {
+                                    setupPattern = true
+                                }
+                            } else {
+                                setupPattern = true
+                            }
+                        }
                         .padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -132,7 +159,15 @@ fun SecurityScreen(onBack: () -> Unit) {
 
                 Row(
                     Modifier.fillMaxWidth()
-                        .clickable { setupPin = true }
+                        .clickable {
+                            if (hasPin) {
+                                requireVerifyOrRun(PendingSecurityAction.EDIT_PIN) {
+                                    setupPin = true
+                                }
+                            } else {
+                                setupPin = true
+                            }
+                        }
                         .padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -201,12 +236,32 @@ fun SecurityScreen(onBack: () -> Unit) {
 
             Spacer(Modifier.height(14.dp))
             Text(
-                hint ?: "提示：手势与 PIN 均以 SHA-256 哈希存储，应用无法还原原始内容。",
+                hint ?: "提示：手势与 PIN 均采用随机盐 PBKDF2 哈希存储，应用无法还原原始内容。",
                 fontSize = 11.sp,
                 color = C.Ink3,
                 modifier = Modifier.padding(horizontal = 6.dp)
             )
         }
+    }
+
+    pendingVerify?.let { action ->
+        val title = when (action) {
+            PendingSecurityAction.DISABLE_LOCK -> "验证身份以关闭安全锁"
+            PendingSecurityAction.EDIT_PATTERN -> "验证身份以重设手势密码"
+            PendingSecurityAction.EDIT_PIN -> "验证身份以修改 PIN 码"
+        }
+        VerifyLockDialog(
+            title = title,
+            onDismiss = { pendingVerify = null },
+            onVerified = {
+                pendingVerify = null
+                when (action) {
+                    PendingSecurityAction.DISABLE_LOCK -> performDisableLock()
+                    PendingSecurityAction.EDIT_PATTERN -> setupPattern = true
+                    PendingSecurityAction.EDIT_PIN -> setupPin = true
+                }
+            }
+        )
     }
 
     if (setupPattern) {
@@ -239,9 +294,10 @@ fun SecurityScreen(onBack: () -> Unit) {
                 if (Security.hasPattern(context)) {
                     hint = "PIN 码已移除"
                 } else {
-                    // PIN 和手势都没了，锁开着也没法解锁，直接关闭
                     Security.setEnabled(context, false)
+                    Security.setBiometric(context, false)
                     enabled = false
+                    biometric = false
                     hint = "PIN 码已移除，没有剩余解锁方式，安全锁已关闭"
                 }
             }

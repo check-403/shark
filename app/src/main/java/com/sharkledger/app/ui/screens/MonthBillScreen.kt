@@ -1,5 +1,6 @@
 package com.sharkledger.app.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -82,7 +83,9 @@ fun MonthBillScreen(onBack: () -> Unit) {
     val records = rememberData(bookId, from, to, initial = emptyList<RecordItem>()) {
         repo.recordsBetween(bookId, from, to)
     }
-    val allCats = rememberData(bookId, initial = emptyList<Category>()) { repo.categories() }
+    val allCats = rememberData(bookId, initial = emptyList<Category>()) {
+        repo.categories(RecType.EXPENSE, includeArchived = true)
+    }
 
     // 父分类下钻要把子分类的记录一起带上，否则点「餐饮」看到的笔数比排行上的金额少一截
     val idsUnder = remember(allCats) {
@@ -206,7 +209,7 @@ fun MonthBillScreen(onBack: () -> Unit) {
                             .clip(RoundedCornerShape(14.dp)).background(Color.White)
                             .clickable {
                                 val ids = idsUnder(c.categoryId)
-                                val hits = records.filter { it.categoryId in ids }
+                                val hits = records.filter { it.type == RecType.EXPENSE && !it.excluded && it.categoryId in ids }
                                 drill = Drill(
                                     title = c.name,
                                     subtitle = "${ym.monthValue}月 · ${hits.size} 笔",
@@ -238,8 +241,9 @@ fun MonthBillScreen(onBack: () -> Unit) {
                             }
                         }
                         Spacer(Modifier.width(10.dp))
+                        val pct = if (summary.expense > 0L) (c.total * 100.0 / summary.expense).roundToInt() else 0
                         Text(
-                            "${(c.total * 100.0 / summary.expense).roundToInt()}%",
+                            "$pct%",
                             fontSize = 11.sp, color = C.Ink3, modifier = Modifier.width(38.dp)
                         )
                     }
@@ -270,6 +274,7 @@ private data class Drill(
 
 @Composable
 private fun DrillScreen(drill: Drill, onBack: () -> Unit) {
+    BackHandler { onBack() }
     Column(Modifier.fillMaxSize().background(C.Bg)) {
         SubPageBar(drill.title, onBack = { onBack() })
         Row(Modifier.fillMaxWidth().padding(18.dp, 10.dp)) {

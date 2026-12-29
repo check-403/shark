@@ -42,6 +42,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,6 +58,7 @@ import com.sharkledger.app.data.Account
 import com.sharkledger.app.data.Category
 import com.sharkledger.app.data.LabelItem
 import com.sharkledger.app.data.RecType
+import com.sharkledger.app.data.RecordItem
 import com.sharkledger.app.data.RecordTemplate
 import com.sharkledger.app.ui.C
 import com.sharkledger.app.ui.CategoryBadge
@@ -70,6 +72,9 @@ import com.sharkledger.app.ui.parseAmountToCents
 import com.sharkledger.app.ui.parseIdList
 import com.sharkledger.app.ui.rememberData
 import com.sharkledger.app.ui.toLocal
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -78,33 +83,51 @@ import java.time.LocalTime
 fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
     val repo = LocalRepo.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
-    val existing = remember(recordId) { if (recordId > 0) repo.recordById(recordId) else null }
+    var existing by remember(recordId) { mutableStateOf<RecordItem?>(null) }
+    var loaded by remember(recordId) { mutableStateOf(recordId <= 0L) }
 
-    var type by remember { mutableStateOf(existing?.type ?: RecType.EXPENSE) }
+    var type by remember { mutableStateOf(RecType.EXPENSE) }
     var selected by remember { mutableStateOf<Category?>(null) }
     var stage by remember { mutableStateOf(Stage.PICK) }
-    var buffer by remember { mutableStateOf(existing?.let { centsToInput(it.amount) } ?: "0") }
+    var buffer by remember { mutableStateOf("0") }
     var acc by remember { mutableStateOf<Long?>(null) }
     // 用户手动改过账户之后，就不再让「分类 → 默认账户」把它覆盖回去
-    var accTouched by remember { mutableStateOf(existing?.accountId != null) }
-    var toAcc by remember { mutableStateOf<Long?>(existing?.toAccountId?.takeIf { it > 0 }) }
-    var transferMsg by remember { mutableStateOf<String?>(null) }
+    var accTouched by remember { mutableStateOf(false) }
+    var toAcc by remember { mutableStateOf<Long?>(null) }
+    var alertMsg by remember { mutableStateOf<String?>(null) }
     var accOp by remember { mutableStateOf<String?>(null) }
     var accumulator by remember { mutableStateOf<Long?>(null) }
-    var note by remember { mutableStateOf(existing?.note ?: "") }
+    var note by remember { mutableStateOf("") }
     var noteEdit by remember { mutableStateOf(false) }
     var labelPicker by remember { mutableStateOf(false) }
-    var selectedLabels by remember {
-        mutableStateOf(existing?.labels?.let { parseIdList(it).toSet() } ?: emptySet())
-    }
+    var selectedLabels by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var showDate by remember { mutableStateOf(false) }
     var templateMsg by remember { mutableStateOf<String?>(null) }
-    var date by remember {
-        mutableStateOf(existing?.let { toLocal(it.occurredAt).toLocalDate() } ?: LocalDate.now())
-    }
-    var time by remember {
-        mutableStateOf(existing?.let { toLocal(it.occurredAt).toLocalTime() } ?: LocalTime.now())
+    var saving by remember { mutableStateOf(false) }
+    var date by remember { mutableStateOf(LocalDate.now()) }
+    var time by remember { mutableStateOf(LocalTime.now()) }
+
+    LaunchedEffect(recordId) {
+        if (recordId > 0L) {
+            val rec = withContext(Dispatchers.IO) { repo.recordById(recordId) }
+            if (rec != null) {
+                existing = rec
+                type = rec.type
+                buffer = centsToInput(rec.amount).ifEmpty { "0" }
+                acc = rec.accountId.takeIf { it > 0L }
+                accTouched = true
+                toAcc = rec.toAccountId.takeIf { it > 0L }
+                note = rec.note
+                selectedLabels = parseIdList(rec.labels).toSet()
+                val dt = toLocal(rec.occurredAt)
+                date = dt.toLocalDate()
+                time = dt.toLocalTime()
+                stage = Stage.INPUT
+            }
+            loaded = true
+        }
     }
 
     val bookId = rememberData(initial = 0L) { repo.defaultBookId() }
@@ -112,8 +135,8 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
     val roots = remember(cats) { cats.filter { it.parentId == 0L } }
     val childrenOf = remember(cats) { cats.groupBy { it.parentId } }
     var subPick by remember { mutableStateOf<Category?>(null) }
-    val templates = rememberData(bookId, type, initial = emptyList<RecordTemplate>()) {
-        if (existing != null) emptyList() else repo.templates(bookId, type)
+    val templates = rememberData(bookId, type, existing?.id, initial = emptyList<RecordTemplate>()) {
+        if (existing != null || recordId > 0L) emptyList() else repo.templates(bookId, type)
     }
     val allLabels = rememberData(initial = emptyList<LabelItem>()) { repo.labels() }
     val accounts = rememberData(initial = emptyList<Account>()) { repo.accounts() }
@@ -136,21 +159,41 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
         }
     }
 
-    LaunchedEffect(cats) {
-        if (selected == null && existing != null) {
-            selected = cats.firstOrNull { it.id == existing.categoryId }
+    LaunchedEffect(cats, existing) {
+        val rec = existing
+        if (selected == null && rec != null && rec.type == type) {
+            selected = cats.firstOrNull { it.id == rec.categoryId }
         }
     }
 
-    LaunchedEffect(Unit) {
-        if (type == RecType.TRANSFER) stage = Stage.INPUT
+    LaunchedEffect(showDate) {
+        if (showDate) {
+            DatePickerDialog(
+                context,
+                { _, y, m, d ->
+                    date = LocalDate.of(y, m + 1, d)
+                    showDate = false
+                },
+                date.year, date.monthValue - 1, date.dayOfMonth
+            ).apply {
+                setOnDismissListener { showDate = false }
+                show()
+            }
+        }
+    }
+
+    if (!loaded) {
+        Box(Modifier.fillMaxSize().background(Color.White))
+        return
     }
 
     fun result(): Long {
         val cur = parseAmountToCents(buffer)
         val base = accumulator
         val o = accOp
-        return if (base != null && o != null) if (o == "+") base + cur else (base - cur).coerceAtLeast(0) else cur
+        return if (base != null && o != null) {
+            if (o == "+") base + cur else (base - cur).coerceAtLeast(0L)
+        } else cur
     }
 
     fun press(key: String) {
@@ -174,48 +217,61 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
     }
 
     fun commit() {
+        if (saving) return
         val cents = result()
-        if (cents <= 0) { onDone(); return }
-        val at = fromLocal(LocalDateTime.of(date, time))
-        val isTransfer = type == RecType.TRANSFER
-        val fromId = account?.id ?: 0L
-        val toId = toAcc ?: 0L
-        if (isTransfer && (fromId <= 0L || toId <= 0L || fromId == toId)) {
-            transferMsg = "请选择不同的转出与转入账户"
+        if (cents <= 0L) {
+            alertMsg = "请输入大于 0 的金额"
             return
         }
-        if (existing != null) {
-            repo.updateRecord(
-                id = existing.id,
-                type = type,
-                amount = cents,
-                categoryId = if (isTransfer) 0L else (selected?.id ?: existing.categoryId),
-                accountId = fromId.takeIf { it > 0 } ?: existing.accountId,
-                note = note,
-                labels = joinIds(selectedLabels),
-                occurredAt = at,
-                excluded = existing.excluded,
-                toAccountId = if (isTransfer) toId else 0L
-            )
-        } else {
-            repo.addRecord(
-                bookId = bookId,
-                type = type,
-                amount = cents,
-                categoryId = if (isTransfer) 0L else (selected?.id ?: 0L),
-                accountId = fromId,
-                toAccountId = if (isTransfer) toId else 0L,
-                note = note,
-                labels = joinIds(selectedLabels),
-                occurredAt = at
-            )
+        val at = fromLocal(LocalDateTime.of(date, time))
+        val isTransfer = type == RecType.TRANSFER
+        val rec = existing
+        val fromId = acc ?: account?.id ?: rec?.accountId ?: 0L
+        val toId = toAcc ?: 0L
+        if (isTransfer && (fromId <= 0L || toId <= 0L || fromId == toId)) {
+            alertMsg = "请选择不同的转出与转入账户"
+            return
         }
-        onDone()
+        saving = true
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                val targetBookId = if (bookId > 0L) bookId else repo.defaultBookId()
+                if (rec != null) {
+                    repo.updateRecord(
+                        id = rec.id,
+                        type = type,
+                        amount = cents,
+                        categoryId = if (isTransfer) 0L else (selected?.id ?: rec.categoryId),
+                        accountId = fromId.takeIf { it > 0L } ?: rec.accountId,
+                        note = note,
+                        labels = joinIds(selectedLabels),
+                        occurredAt = at,
+                        excluded = rec.excluded,
+                        toAccountId = if (isTransfer) toId else 0L
+                    )
+                } else {
+                    repo.addRecord(
+                        bookId = targetBookId,
+                        type = type,
+                        amount = cents,
+                        categoryId = if (isTransfer) 0L else (selected?.id ?: 0L),
+                        accountId = fromId,
+                        toAccountId = if (isTransfer) toId else 0L,
+                        note = note,
+                        labels = joinIds(selectedLabels),
+                        occurredAt = at
+                    )
+                }
+            }
+            saving = false
+            onDone()
+        }
     }
 
     BackHandler {
         when {
-            stage == Stage.INPUT -> stage = Stage.PICK
+            stage == Stage.INPUT && existing == null -> stage = Stage.PICK
+            stage == Stage.INPUT -> onDone()
             else -> onDone()
         }
     }
@@ -230,14 +286,11 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
             ) {
                 Spacer(Modifier.width(12.dp))
                 TypeTab("支出", type == RecType.EXPENSE) {
-                    if (type == RecType.TRANSFER) stage = Stage.PICK
-                    // 换了类型，原来选的分类不属于这一类，继续留着会存进一条分类与类型不符的记录
                     if (type != RecType.EXPENSE) { selected = null; stage = Stage.PICK }
                     type = RecType.EXPENSE
                 }
                 Spacer(Modifier.width(26.dp))
                 TypeTab("收入", type == RecType.INCOME) {
-                    if (type == RecType.TRANSFER) stage = Stage.PICK
                     if (type != RecType.INCOME) { selected = null; stage = Stage.PICK }
                     type = RecType.INCOME
                 }
@@ -270,12 +323,12 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
                                         templateMsg = "「${t.name}」的分类已不存在，请重新选一个分类"
                                     } else {
                                         selected = cat
-                                        buffer = centsToInput(t.amount)
-                                        acc = t.accountId.takeIf { it > 0 }
-                                        accTouched = t.accountId > 0
+                                        buffer = centsToInput(t.amount).ifEmpty { "0" }
+                                        acc = t.accountId.takeIf { it > 0L }
+                                        accTouched = t.accountId > 0L
                                         note = t.note
                                         selectedLabels = parseIdList(t.labels).toSet()
-                                        repo.touchTemplate(t.id)
+                                        scope.launch(Dispatchers.IO) { repo.touchTemplate(t.id) }
                                         stage = Stage.INPUT
                                     }
                                 }
@@ -323,40 +376,40 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
                     }
                 }
             } else {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(4),
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 10.dp, bottom = 40.dp)
-            ) {
-                items(roots, key = { it.id }) { cat ->
-                    val kids = childrenOf[cat.id].orEmpty()
-                    val hit = selected?.let { it.id == cat.id || it.parentId == cat.id } == true
-                    Column(
-                        Modifier.padding(vertical = 9.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable {
-                                if (kids.isEmpty()) {
-                                    pickCategory(cat)
-                                } else {
-                                    subPick = cat
-                                }
-                            }.padding(vertical = 4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        CategoryBadge(cat.icon, size = 50, selected = hit)
-                        Spacer(Modifier.height(7.dp))
-                        Text(
-                            cat.name,
-                            fontSize = 12.sp,
-                            color = if (hit) C.Ink else C.Ink2,
-                            fontWeight = if (hit) FontWeight.Medium else FontWeight.Normal
-                        )
-                        if (kids.isNotEmpty()) {
-                            Text("${kids.size} 个子类", fontSize = 9.sp, color = C.Ink3)
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(4),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 10.dp, bottom = 40.dp)
+                ) {
+                    items(roots, key = { it.id }) { cat ->
+                        val kids = childrenOf[cat.id].orEmpty()
+                        val hit = selected?.let { it.id == cat.id || it.parentId == cat.id } == true
+                        Column(
+                            Modifier.padding(vertical = 9.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    if (kids.isEmpty()) {
+                                        pickCategory(cat)
+                                    } else {
+                                        subPick = cat
+                                    }
+                                }.padding(vertical = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            CategoryBadge(cat.icon, size = 50, selected = hit)
+                            Spacer(Modifier.height(7.dp))
+                            Text(
+                                cat.name,
+                                fontSize = 12.sp,
+                                color = if (hit) C.Ink else C.Ink2,
+                                fontWeight = if (hit) FontWeight.Medium else FontWeight.Normal
+                            )
+                            if (kids.isNotEmpty()) {
+                                Text("${kids.size} 个子类", fontSize = 9.sp, color = C.Ink3)
+                            }
                         }
                     }
                 }
-            }
             }
         }
 
@@ -380,14 +433,19 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
                             Spacer(Modifier.width(8.dp))
                             Text("转账", fontSize = 15.sp, color = C.Ink)
                         } else {
-                            CategoryBadge(selected?.icon ?: "other", size = 30, selected = true)
+                            val badgeIcon = selected?.icon
+                                ?: existing?.takeIf { it.type == type }?.categoryIcon
+                                ?: "other"
+                            CategoryBadge(badgeIcon, size = 30, selected = true)
                             Spacer(Modifier.width(8.dp))
-                            val parentName = selected?.takeIf { it.parentId > 0 }
-                                ?.let { s -> cats.firstOrNull { it.id == s.parentId }?.name }
-                            Text(
-                                listOfNotNull(parentName, selected?.name).joinToString(" · "),
-                                fontSize = 15.sp, color = C.Ink
-                            )
+                            val labelText = if (selected != null) {
+                                val parentName = selected?.takeIf { it.parentId > 0L }
+                                    ?.let { s -> cats.firstOrNull { it.id == s.parentId }?.name }
+                                listOfNotNull(parentName, selected?.name).joinToString(" · ")
+                            } else {
+                                existing?.takeIf { it.type == type }?.categoryName?.ifBlank { "未分类" } ?: "未分类"
+                            }
+                            Text(labelText, fontSize = 15.sp, color = C.Ink)
                         }
                     }
                     Spacer(Modifier.weight(1f))
@@ -412,7 +470,7 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (type == RecType.TRANSFER) {
-                        AccountChip(account, accounts) { picked -> acc = picked.id }
+                        AccountChip(account, accounts) { picked -> acc = picked.id; accTouched = true }
                         Text("→", fontSize = 13.sp, color = C.Ink2, modifier = Modifier.padding(horizontal = 6.dp))
                         AccountChip(
                             accounts.firstOrNull { it.id == toAcc },
@@ -467,7 +525,8 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
                             Icon(Icons.Outlined.Backspace, "删除", Modifier.size(20.dp), tint = C.Ink)
                         }
                         Box(
-                            Modifier.weight(1f).height(56.dp).background(C.Brand).clickable { commit() },
+                            Modifier.weight(1f).height(56.dp).background(C.Brand)
+                                .clickable(enabled = !saving) { commit() },
                             contentAlignment = Alignment.Center
                         ) {
                             Text("完成", fontSize = 17.sp, fontWeight = FontWeight.Medium, color = C.Ink)
@@ -540,13 +599,13 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
         )
     }
 
-    transferMsg?.let { msg ->
+    alertMsg?.let { msg ->
         AlertDialog(
-            onDismissRequest = { transferMsg = null },
+            onDismissRequest = { alertMsg = null },
             title = { Text("无法保存") },
             text = { Text(msg, fontSize = 13.sp) },
             confirmButton = {
-                TextButton(onClick = { transferMsg = null }) { Text("好", color = C.Ink) }
+                TextButton(onClick = { alertMsg = null }) { Text("好", color = C.Ink) }
             }
         )
     }
@@ -568,21 +627,8 @@ fun AddRecordScreen(recordId: Long = -1L, onDone: () -> Unit) {
             selected = selectedLabels,
             onDismiss = { labelPicker = false },
             onConfirm = { picked -> selectedLabels = picked; labelPicker = false },
-            onCreate = { name -> repo.addLabel(name) }
+            onCreate = { name -> scope.launch(Dispatchers.IO) { repo.addLabel(name) } }
         )
-    }
-
-    if (showDate) {
-        DatePickerDialog(
-            context,
-            { _, y, m, d ->
-                date = LocalDate.of(y, m + 1, d)
-                showDate = false
-            },
-            date.year, date.monthValue - 1, date.dayOfMonth
-        ).apply {
-            setOnCancelListener { showDate = false }
-        }.show()
     }
 }
 
@@ -663,7 +709,7 @@ private fun OpKey(label: String, modifier: Modifier = Modifier, onClick: () -> U
 private fun DateKey(date: LocalDate, time: LocalTime, onClick: () -> Unit) {
     Row(
         Modifier.width(96.dp).height(56.dp).clickable { onClick() },
-        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+        horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(Icons.Outlined.CalendarMonth, null, Modifier.size(15.dp), tint = C.Ink2)

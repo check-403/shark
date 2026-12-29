@@ -52,9 +52,10 @@
 
 **隐私**
 
-- 手势九宫格锁定，应用退到后台即上锁，回到前台需重新解锁
-- 可选指纹解锁，失败可改用手势
-- 手势只保存 SHA-256 哈希，应用无法还原原始轨迹
+- PIN 码解锁（4 / 6 位）与手势九宫格锁定并行，解锁页可随时互切，应用退到后台即上锁
+- 可选指纹解锁，失败可改用 PIN 或手势
+- PIN 与手势均采用随机盐 `PBKDF2-HMAC-SHA256`（120,000 次迭代）存储，连续输错触发冷却限制；旧版 SHA-256 哈希会在验证通过后自动升级
+- 开启安全锁时自动启用 `FLAG_SECURE` 防截屏/最近任务预览泄露，修改或关闭安全锁前需先验证身份；默认禁用系统云备份（`allowBackup="false"`）
 
 **数据进出**
 
@@ -117,7 +118,7 @@ echo "sdk.dir=$HOME/Library/Android/sdk" > local.properties
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-`local.properties` 属于机器相关配置，未纳入版本控制。
+`local.properties` 属于机器相关配置，未纳入版本控制。正式发布签名配置模板见 [keystore.properties.example](keystore.properties.example)：复制到仓库根目录 `keystore.properties` 后执行 `./gradlew assembleRelease` 即可启用 R8 混淆、资源裁剪与正式签名；未配置时自动回退为默认 debug 签名。
 
 ## 数据与版本
 
@@ -205,7 +206,7 @@ app/src/main/java/com/sharkledger/app/
 - 家庭共享账本需要服务端，未纳入当前版本
 - 超支只做视觉提示，未接通知推送
 - 仅简体中文、浅色主题
-- 当前为 debug 构建，未配置发布签名
+- 正式发布签名需自行配置 `keystore.properties`（未配置时 release 构建自动回退为 debug 签名）
 
 ## 数据说明
 

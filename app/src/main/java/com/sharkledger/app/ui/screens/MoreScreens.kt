@@ -28,6 +28,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.ChevronLeft
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Search
@@ -41,6 +43,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,10 +70,13 @@ import com.sharkledger.app.ui.SubPageBar
 import com.sharkledger.app.ui.dayTitle
 import com.sharkledger.app.ui.money
 import com.sharkledger.app.ui.monthRange
+import com.sharkledger.app.ui.parseAmountToCents
 import com.sharkledger.app.ui.rememberData
 import com.sharkledger.app.ui.timeText
 import com.sharkledger.app.ui.toLocal
 import com.sharkledger.app.ui.yearRange
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.YearMonth
 
@@ -98,7 +104,18 @@ fun SearchScreen(onBack: () -> Unit) {
         if (keyword.isBlank() && type == null && labelFilter == null && catFilter == null) emptyList()
         else repo.search(bookId, keyword, type, catFilter, null, null, labelFilter)
     }
-    val total = results.filter { it.type == RecType.EXPENSE }.sumOf { it.amount }
+    val summaryTotal = remember(results, type) {
+        when (type) {
+            RecType.INCOME -> results.filter { it.type == RecType.INCOME }.sumOf { it.amount }
+            RecType.TRANSFER -> results.filter { it.type == RecType.TRANSFER }.sumOf { it.amount }
+            else -> results.filter { it.type == RecType.EXPENSE }.sumOf { it.amount }
+        }
+    }
+    val summaryLabel = when (type) {
+        RecType.INCOME -> "收入合计"
+        RecType.TRANSFER -> "转账合计"
+        else -> "支出合计"
+    }
 
     Column(Modifier.fillMaxSize().background(C.Bg)) {
         Column(Modifier.fillMaxWidth().background(Color.White).statusBarsPadding()) {
@@ -144,9 +161,21 @@ fun SearchScreen(onBack: () -> Unit) {
             ) {
                 Box(Modifier.weight(1f)) {
                     Segmented(
-                        listOf("全部", "支出", "收入"),
-                        when (type) { null -> 0; RecType.EXPENSE -> 1; else -> 2 },
-                        { type = when (it) { 1 -> RecType.EXPENSE; 2 -> RecType.INCOME; else -> null } }
+                        listOf("全部", "支出", "收入", "转账"),
+                        when (type) {
+                            null -> 0
+                            RecType.EXPENSE -> 1
+                            RecType.INCOME -> 2
+                            else -> 3
+                        },
+                        {
+                            type = when (it) {
+                                1 -> RecType.EXPENSE
+                                2 -> RecType.INCOME
+                                3 -> RecType.TRANSFER
+                                else -> null
+                            }
+                        }
                     )
                 }
                 Spacer(Modifier.width(8.dp))
@@ -188,6 +217,8 @@ fun SearchScreen(onBack: () -> Unit) {
         }
 
         if (catPicker) {
+            val roots = remember(cats) { cats.filter { it.parentId == 0L } }
+            val childrenOf = remember(cats) { cats.groupBy { it.parentId } }
             AlertDialog(
                 onDismissRequest = { catPicker = false },
                 title = { Text("按分类筛选") },
@@ -205,7 +236,7 @@ fun SearchScreen(onBack: () -> Unit) {
                                 fontWeight = if (catFilter == null) FontWeight.Medium else FontWeight.Normal
                             )
                         }
-                        cats.forEach { c ->
+                        roots.forEach { c ->
                             Row(
                                 Modifier.fillMaxWidth().clickable { catFilter = c.id; catPicker = false }
                                     .padding(vertical = 9.dp),
@@ -220,6 +251,23 @@ fun SearchScreen(onBack: () -> Unit) {
                                     fontWeight = if (catFilter == c.id) FontWeight.Medium else FontWeight.Normal
                                 )
                             }
+                            childrenOf[c.id].orEmpty().forEach { child ->
+                                Row(
+                                    Modifier.fillMaxWidth().clickable { catFilter = child.id; catPicker = false }
+                                        .padding(start = 16.dp, top = 7.dp, bottom = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("└ ", fontSize = 12.sp, color = C.Ink3)
+                                    CategoryBadge(child.icon, size = 22)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        child.name,
+                                        fontSize = 13.sp,
+                                        color = if (catFilter == child.id) C.Ink else C.Ink2,
+                                        fontWeight = if (catFilter == child.id) FontWeight.Medium else FontWeight.Normal
+                                    )
+                                }
+                            }
                         }
                     }
                 },
@@ -233,7 +281,7 @@ fun SearchScreen(onBack: () -> Unit) {
             Row(Modifier.fillMaxWidth().padding(18.dp, 10.dp)) {
                 Text("共 ${results.size} 条", fontSize = 11.sp, color = C.Ink3)
                 Spacer(Modifier.weight(1f))
-                Text("支出合计 ${money(total)}", fontSize = 11.sp, color = C.Ink3)
+                Text("$summaryLabel ${money(summaryTotal)}", fontSize = 11.sp, color = C.Ink3)
             }
         }
 
@@ -312,9 +360,10 @@ fun YearBillScreen(onBack: () -> Unit) {
     val records = rememberData(bookId, from, to, initial = emptyList<RecordItem>()) {
         repo.recordsBetween(bookId, from, to)
     }
-    val income = records.filter { it.type == RecType.INCOME }.sumOf { it.amount }
-    val expense = records.filter { it.type == RecType.EXPENSE }.sumOf { it.amount }
-    val cats = rememberData(bookId, initial = emptyList<Category>()) { repo.categories() }
+    val effective = remember(records) { records.filter { !it.excluded } }
+    val income = effective.filter { it.type == RecType.INCOME }.sumOf { it.amount }
+    val expense = effective.filter { it.type == RecType.EXPENSE }.sumOf { it.amount }
+    val cats = rememberData(bookId, initial = emptyList<Category>()) { repo.categories(includeArchived = true) }
     // 子分类要并到一级分类上，否则年度排行会把「早餐」单列成一项，和图表口径对不上
     val rootOf = remember(cats) {
         val byId = cats.associateBy { it.id }
@@ -328,12 +377,15 @@ fun YearBillScreen(onBack: () -> Unit) {
             cur.id
         }
     }
-    val monthly = remember(records) {
+    val monthly = remember(effective) {
         val inc = LongArray(12)
         val exp = LongArray(12)
-        records.forEach {
+        effective.forEach {
             val m = toLocal(it.occurredAt).monthValue - 1
-            if (it.type == RecType.INCOME) inc[m] += it.amount else exp[m] += it.amount
+            when (it.type) {
+                RecType.INCOME -> inc[m] += it.amount
+                RecType.EXPENSE -> exp[m] += it.amount
+            }
         }
         inc to exp
     }
@@ -341,6 +393,25 @@ fun YearBillScreen(onBack: () -> Unit) {
 
     Column(Modifier.fillMaxSize().background(C.Bg)) {
         SubPageBar("$year 年度账单", onBack)
+        Row(
+            Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                Icons.Outlined.ChevronLeft, "上一年",
+                Modifier.size(20.dp).clickable { year-- }, tint = C.Ink2
+            )
+            Text(
+                "${year}年",
+                fontSize = 14.sp, color = C.Ink,
+                modifier = Modifier.padding(horizontal = 14.dp)
+            )
+            Icon(
+                Icons.Outlined.ChevronRight, "下一年",
+                Modifier.size(20.dp).clickable { year++ }, tint = C.Ink2
+            )
+        }
         Column(Modifier.fillMaxSize().padding(12.dp)) {
             Column(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(C.Brand).padding(18.dp)
@@ -401,8 +472,8 @@ fun YearBillScreen(onBack: () -> Unit) {
             Column(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(16.dp)).background(Color.White).padding(16.dp)) {
                 Text("年度支出排行", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = C.Ink)
                 Spacer(Modifier.height(8.dp))
-                val totals = remember(records, rootOf, cats) {
-                    records.asSequence().filter { it.type == RecType.EXPENSE }
+                val totals = remember(effective, rootOf, cats) {
+                    effective.asSequence().filter { it.type == RecType.EXPENSE }
                         .groupBy { rootOf[it.categoryId] ?: it.categoryId }
                         .map { (cid, v) ->
                             val c = cats.firstOrNull { it.id == cid }
@@ -436,8 +507,10 @@ fun YearBillScreen(onBack: () -> Unit) {
 @Composable
 fun AutoRecordScreen(onBack: () -> Unit) {
     val repo = LocalRepo.current
+    val scope = rememberCoroutineScope()
     val rules = rememberData(initial = emptyList<AutoRecord>()) { repo.autoRecords() }
-    val cats = rememberData(RecType.EXPENSE, initial = emptyList<Category>()) { repo.categories(RecType.EXPENSE) }
+    val allCats = rememberData(initial = emptyList<Category>()) { repo.categories(includeArchived = true) }
+    val expenseCats = remember(allCats) { allCats.filter { it.type == RecType.EXPENSE && !it.archived } }
     var adding by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<AutoRecord?>(null) }
 
@@ -456,7 +529,7 @@ fun AutoRecordScreen(onBack: () -> Unit) {
             }
             LazyColumn(Modifier.weight(1f)) {
                 items(rules, key = { it.id }) { rule ->
-                    val cat = cats.firstOrNull { it.id == rule.categoryId }
+                    val cat = allCats.firstOrNull { it.id == rule.categoryId }
                     Row(
                         Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(14.dp))
                             .background(Color.White).padding(16.dp),
@@ -479,7 +552,10 @@ fun AutoRecordScreen(onBack: () -> Unit) {
                         }
                         Switch(
                             checked = rule.enabled,
-                            onCheckedChange = { repo.setAutoEnabled(rule.id, it) }
+                            onCheckedChange = { on ->
+                                val id = rule.id
+                                scope.launch(Dispatchers.IO) { repo.setAutoEnabled(id, on) }
+                            }
                         )
                         Spacer(Modifier.width(10.dp))
                         Icon(
@@ -503,7 +579,11 @@ fun AutoRecordScreen(onBack: () -> Unit) {
                 )
             },
             confirmButton = {
-                TextButton(onClick = { repo.deleteAuto(rule.id); pendingDelete = null }) {
+                TextButton(onClick = {
+                    val id = rule.id
+                    pendingDelete = null
+                    scope.launch(Dispatchers.IO) { repo.deleteAuto(id) }
+                }) {
                     Text("删除", color = C.Danger)
                 }
             },
@@ -514,15 +594,29 @@ fun AutoRecordScreen(onBack: () -> Unit) {
     }
 
     if (adding) {
-        AutoAddDialog(cats) { amount, catId, cycle, note, interval, endAt ->
-            repo.addAuto(
-                bookId = repo.defaultBookId(), type = RecType.EXPENSE, amount = amount,
-                categoryId = catId, accountId = repo.accounts().firstOrNull()?.id ?: 0,
-                note = note, cycle = cycle, dayOfMonth = LocalDate.now().dayOfMonth,
-                interval = interval, endAt = endAt
-            )
-            adding = false
-        }
+        AutoAddDialog(
+            cats = expenseCats,
+            onDismiss = { adding = false },
+            onConfirm = { amount, catId, cycle, note, interval, endAt ->
+                adding = false
+                if (amount > 0L) {
+                    scope.launch(Dispatchers.IO) {
+                        repo.addAuto(
+                            bookId = repo.defaultBookId(),
+                            type = RecType.EXPENSE,
+                            amount = amount,
+                            categoryId = catId,
+                            accountId = repo.accounts().firstOrNull()?.id ?: 0L,
+                            note = note,
+                            cycle = cycle,
+                            dayOfMonth = LocalDate.now().dayOfMonth,
+                            interval = interval,
+                            endAt = endAt
+                        )
+                    }
+                }
+            }
+        )
     }
 }
 
@@ -551,7 +645,8 @@ private fun dateText(ms: Long): String {
 @Composable
 private fun AutoAddDialog(
     cats: List<Category>,
-    onDone: (Long, Long, Int, String, Int, Long) -> Unit
+    onDismiss: () -> Unit,
+    onConfirm: (Long, Long, Int, String, Int, Long) -> Unit
 ) {
     var amount by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
@@ -560,20 +655,47 @@ private fun AutoAddDialog(
     var endDate by remember { mutableStateOf<LocalDate?>(null) }
     var showEnd by remember { mutableStateOf(false) }
     var catIndex by remember { mutableStateOf(0) }
+    var error by remember { mutableStateOf<String?>(null) }
     val ctx = LocalContext.current
 
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = { onDone(0, 0, 0, "", 1, 0) },
+    LaunchedEffect(showEnd) {
+        if (showEnd) {
+            val base = endDate ?: LocalDate.now()
+            android.app.DatePickerDialog(
+                ctx,
+                { _, y, m, d ->
+                    endDate = LocalDate.of(y, m + 1, d)
+                    showEnd = false
+                },
+                base.year, base.monthValue - 1, base.dayOfMonth
+            ).apply {
+                setOnDismissListener { showEnd = false }
+                show()
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
         title = { Text("新增自动记账") },
         text = {
             Column {
                 androidx.compose.material3.OutlinedTextField(
                     value = amount,
-                    onValueChange = { v -> if (v.isEmpty() || v.matches(Regex("^\\d{0,9}(\\.\\d{0,2})?$"))) amount = v },
+                    onValueChange = { v ->
+                        if (v.isEmpty() || v.matches(Regex("^\\d{0,9}(\\.\\d{0,2})?$"))) {
+                            amount = v
+                            error = null
+                        }
+                    },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     placeholder = { Text("金额", fontSize = 13.sp) }
                 )
+                if (error != null) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(error!!, fontSize = 11.sp, color = C.Danger)
+                }
                 Spacer(Modifier.height(10.dp))
                 androidx.compose.material3.OutlinedTextField(
                     value = note,
@@ -642,35 +764,28 @@ private fun AutoAddDialog(
             }
         },
         confirmButton = {
-            androidx.compose.material3.TextButton(onClick = {
-                val cents = ((amount.toDoubleOrNull() ?: 0.0) * 100).toLong()
+            TextButton(onClick = {
+                val cents = parseAmountToCents(amount)
+                if (cents <= 0L) {
+                    error = "请输入大于 0 的金额"
+                    return@TextButton
+                }
+                if (cats.isEmpty()) {
+                    error = "没有可用的支出分类"
+                    return@TextButton
+                }
                 val endMillis = endDate
-                    ?.atTime(23, 59)
+                    ?.atTime(23, 59, 59)
                     ?.atZone(java.time.ZoneId.systemDefault())
                     ?.toInstant()?.toEpochMilli() ?: 0L
-                if (cents > 0 && cats.isNotEmpty()) {
-                    onDone(cents, cats[catIndex].id, cycle, note.trim(), interval, endMillis)
-                } else onDone(0, 0, 0, "", 1, 0)
+                val pickedCat = cats.getOrNull(catIndex)?.id ?: cats.first().id
+                onConfirm(cents, pickedCat, cycle, note.trim(), interval, endMillis)
             }) { Text("保存", color = C.Ink) }
         },
         dismissButton = {
-            androidx.compose.material3.TextButton(onClick = { onDone(0, 0, 0, "", 1, 0) }) {
-                Text("取消", color = C.Ink2)
-            }
+            TextButton(onClick = onDismiss) { Text("取消", color = C.Ink2) }
         }
     )
-
-    if (showEnd) {
-        val base = endDate ?: LocalDate.now()
-        android.app.DatePickerDialog(
-            ctx,
-            { _, y, m, d ->
-                endDate = LocalDate.of(y, m + 1, d)
-                showEnd = false
-            },
-            base.year, base.monthValue - 1, base.dayOfMonth
-        ).show()
-    }
 }
 
 @Composable

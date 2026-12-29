@@ -212,9 +212,15 @@ def phase_detail():
 
     tap("分享")
     wait(3.5)
+    ls_share = labels()
+    check(
+        "B2 单笔分享拉起系统面板",
+        any(t in ("分享", "分享记账卡片", "微信", "信息", "保存到相册", "更多") for t in ls_share)
+        or any(p in focus() for p in FOREIGN_OK),
+        str(ls_share[:8]),
+    )
     back()
     wait(1.5)
-    check("B2 单笔分享拉起系统面板", True)
 
     # 删除走坐标：操作面板第一个按钮在记录行下方约 175px
     rows = [(t, b) for t, b in nodes(dump()) if t == "早餐"]
@@ -462,6 +468,12 @@ def phase_bill_auto():
     ls = labels()
     check("F6 新增自动规则弹窗", any("自动" in t for t in ls[:3]), str(ls[:6]))
     if has("保存", ls):
+        c = find("金额", xml=dump())
+        if c:
+            tap_xy(c[0], c[1])
+            wait(1)
+            sh("adb shell input text 12.5")
+            wait(0.8)
         tap("保存")
         wait(2)
         ls = labels()
@@ -591,17 +603,11 @@ def phase_book_income_edit():
             wait(2.5)
             ls = labels()
             check("H6 编辑打开记账页", "转账" in ls and "取消" in ls, str(ls[:6]))
-            tap("餐饮")
-            wait(1.5)
-            tap("早餐")
-            wait(1.8)
-            ls = labels()
             check("H7 编辑态带出原分类与金额", any("餐饮 · 早餐" in t for t in ls) and any("25.50" in t for t in ls),
-                  str(ls[:4]))
-            sh("adb shell input keyevent 123")
+                  str(ls[:6]))
             for _ in range(6):
-                sh("adb shell input keyevent 67")
-            wait(0.4)
+                tap("DEL")
+                wait(0.15)
             for k in ["2", "6"]:
                 tap(k)
                 wait(0.3)
@@ -610,7 +616,7 @@ def phase_book_income_edit():
             wait(2.5)
             ls = labels()
             check("H8 编辑保存回到明细", "日常账本" in ls, str(ls[:6]))
-            check("H9 编辑金额已生效", any("25.52" in t or "26" in t for t in ls), str([t for t in ls if "." in t][:4]))
+            check("H9 编辑金额已生效", any("26.00" in t for t in ls), str([t for t in ls if "." in t][:4]))
         else:
             check("H6 编辑打开记账页", False, "未找到编辑入口")
     else:
@@ -620,12 +626,26 @@ def phase_book_income_edit():
 # ---------------------------------------------------------------- 清理
 
 BASE_MAX = 0  # 回归开始时的 record max(id)，清理时删掉其后新增的所有记录
+CAN_RUN_AS = False
 
 
 def snapshot_base():
-    global BASE_MAX
+    global BASE_MAX, CAN_RUN_AS
     sh(f"adb shell am force-stop {PKG}")
-    sh(f"adb exec-out run-as {PKG} cat databases/sharkledger.db > /tmp/shark_base.db")
+    proc = subprocess.run(
+        f"adb exec-out run-as {PKG} cat databases/sharkledger.db > /tmp/shark_base.db",
+        shell=True,
+    )
+    if proc.returncode != 0:
+        CAN_RUN_AS = False
+        print("  [warn] run-as 不可用（可能是非 debuggable 的 release 包），跳过数据库基线快照与自动清理", flush=True)
+        return
+    size_out = sh("wc -c < /tmp/shark_base.db").strip()
+    if not size_out.isdigit() or int(size_out) == 0:
+        CAN_RUN_AS = False
+        print("  [warn] 基线数据库为空或读取失败，跳过自动清理", flush=True)
+        return
+    CAN_RUN_AS = True
     out = sh("sqlite3 /tmp/shark_base.db 'select coalesce(max(id),0) from record;'").strip()
     BASE_MAX = int(out) if out.isdigit() else 0
     print("基线 record max id =", BASE_MAX, flush=True)
@@ -634,8 +654,21 @@ def snapshot_base():
 def cleanup():
     """删掉回归造出来的数据：基线之后新增的全部记录（含收入、¥0 自动补记、编辑副本）、
     b2 账本、自动规则、测试预算；历史遗留的 ¥0 无分类记录也一并清掉"""
+    if not CAN_RUN_AS:
+        print("  [skip] run-as 不可用，跳过数据库自动清理（请手动检查或改用 debug 包回归）", flush=True)
+        return
     sh(f"adb shell am force-stop {PKG}")
-    sh(f"adb exec-out run-as {PKG} cat databases/sharkledger.db > /tmp/shark_reg_clean.db")
+    proc = subprocess.run(
+        f"adb exec-out run-as {PKG} cat databases/sharkledger.db > /tmp/shark_reg_clean.db",
+        shell=True,
+    )
+    if proc.returncode != 0:
+        check("Z1 清理后首页正常", False, "run-as 读取数据库失败")
+        return
+    size_out = sh("wc -c < /tmp/shark_reg_clean.db").strip()
+    if not size_out.isdigit() or int(size_out) == 0:
+        check("Z1 清理后首页正常", False, "读取到的数据库为空")
+        return
     sh("""
 sqlite3 /tmp/shark_reg_clean.db "
 delete from record where id > %d;

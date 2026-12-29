@@ -1,6 +1,8 @@
 package com.sharkledger.app
 
 import android.os.Bundle
+import android.os.SystemClock
+import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.biometric.BiometricManager
@@ -31,14 +33,17 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,7 +55,6 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import kotlinx.coroutines.launch
 import com.sharkledger.app.data.AutoBackup
 import com.sharkledger.app.data.Security
 import com.sharkledger.app.ui.C
@@ -77,24 +81,52 @@ import com.sharkledger.app.ui.screens.SettingsScreen
 import com.sharkledger.app.ui.screens.TemplatesScreen
 import com.sharkledger.app.ui.screens.TrashScreen
 import com.sharkledger.app.ui.screens.YearBillScreen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : FragmentActivity() {
 
     private var lockEnabled by mutableStateOf(false)
     private var unlocked by mutableStateOf(true)
+    private var suppressedStopAt: Long = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val repo = (application as SharkApp).repo
-        lockEnabled = Security.isEnabled(this)
-        unlocked = !lockEnabled
+        val enabled = Security.isEffectivelyEnabled(this)
+        lockEnabled = enabled
+        unlocked = !enabled
+        updateSecureFlag(enabled)
+
         setContent {
+            val liveLockEnabled by Security.enabledFlow.collectAsState()
+            LaunchedEffect(liveLockEnabled) {
+                lockEnabled = liveLockEnabled
+                updateSecureFlag(liveLockEnabled)
+                if (!liveLockEnabled) unlocked = true
+            }
+
+            var hasUnlockedOnce by remember { mutableStateOf(!enabled) }
+            LaunchedEffect(unlocked, liveLockEnabled) {
+                if (unlocked || !liveLockEnabled) hasUnlockedOnce = true
+            }
+
+            val locked = lockEnabled && !unlocked
+
             SharkTheme {
                 CompositionLocalProvider(LocalRepo provides repo) {
                     Box(Modifier.fillMaxSize()) {
-                        AppRoot()
-                        if (lockEnabled && !unlocked) {
+                        if (hasUnlockedOnce) {
+                            Box(
+                                Modifier.fillMaxSize()
+                                    .then(if (locked) Modifier.clearAndSetSemantics {} else Modifier)
+                            ) {
+                                AppRoot()
+                            }
+                        }
+                        if (locked) {
                             LaunchedEffect(Unit) { promptBiometric() }
                             LockOverlay(
                                 biometricEnabled = Security.isBiometric(this@MainActivity),
@@ -110,16 +142,40 @@ class MainActivity : FragmentActivity() {
 
     override fun onStart() {
         super.onStart()
-        val enabled = Security.isEnabled(this)
+        val enabled = Security.isEffectivelyEnabled(this)
         lockEnabled = enabled
-        if (!enabled) unlocked = true
+        updateSecureFlag(enabled)
+        if (!enabled) {
+            unlocked = true
+            suppressedStopAt = 0L
+        } else if (suppressedStopAt > 0L) {
+            if (SystemClock.elapsedRealtime() - suppressedStopAt > 60_000L) {
+                unlocked = false
+            }
+            suppressedStopAt = 0L
+        }
     }
 
     override fun onStop() {
         super.onStop()
-        if (Security.isEnabled(this)) unlocked = false
+        if (Security.isEffectivelyEnabled(this)) {
+            if (Security.consumeSuppressNextLock()) {
+                suppressedStopAt = SystemClock.elapsedRealtime()
+            } else {
+                suppressedStopAt = 0L
+                unlocked = false
+            }
+        }
         val app = application as SharkApp
         app.scope.launch { AutoBackup.maybeRun(applicationContext, app.repo) }
+    }
+
+    private fun updateSecureFlag(enabled: Boolean) {
+        if (enabled) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
     }
 
     private fun promptBiometric() {
@@ -134,6 +190,7 @@ class MainActivity : FragmentActivity() {
             ContextCompat.getMainExecutor(this),
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    Security.resetFailures(this@MainActivity)
                     unlocked = true
                 }
             }
@@ -168,7 +225,9 @@ fun AppRoot() {
     val route = backStack?.destination?.route ?: "records"
     val showBar = route in listOf("records", "chart", "discover", "me")
 
-    LaunchedEffect(Unit) { repo.runDueAuto() }
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) { repo.runDueAuto() }
+    }
 
     Column(Modifier.fillMaxSize().background(C.Bg)) {
         // 有底部 Tab 时由工具栏自己吃掉导航栏高度；子页没有工具栏，得在这里留，
@@ -197,6 +256,7 @@ fun AppRoot() {
                     DiscoverScreen(
                         onOpenBudget = { nav.navigate("budget") },
                         onOpenAccounts = { nav.navigate("accounts") },
+                        onOpenAssets = { nav.navigate("assets") },
                         onOpenCalendar = { nav.navigate("calendar") },
                         onOpenSearch = { nav.navigate("search") },
                         onOpenChart = { nav.navigate("chart") },

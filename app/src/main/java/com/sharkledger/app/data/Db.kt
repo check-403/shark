@@ -5,7 +5,39 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import kotlinx.coroutines.flow.MutableStateFlow
-import java.util.Calendar
+import kotlinx.coroutines.flow.update
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.YearMonth
+import java.time.ZoneId
+
+internal fun computeNextOccurrence(
+    cycle: Int,
+    interval: Int,
+    dayOfMonth: Int,
+    fromAt: Long,
+    zone: ZoneId = ZoneId.systemDefault()
+): Long {
+    val dt = Instant.ofEpochMilli(fromAt).atZone(zone).toLocalDateTime()
+    val n = interval.coerceAtLeast(1).toLong()
+    val next = when (cycle) {
+        0 -> dt.plusDays(n)
+        1 -> dt.plusWeeks(n)
+        2 -> {
+            val targetYm = YearMonth.from(dt.toLocalDate()).plusMonths(n)
+            val anchor = if (dayOfMonth in 1..31) dayOfMonth else dt.dayOfMonth
+            LocalDateTime.of(targetYm.atDay(anchor.coerceAtMost(targetYm.lengthOfMonth())), dt.toLocalTime())
+        }
+        else -> {
+            val targetYm = YearMonth.of(dt.year + n.toInt(), dt.month)
+            val anchor = if (dayOfMonth in 1..31) dayOfMonth else dt.dayOfMonth
+            LocalDateTime.of(targetYm.atDay(anchor.coerceAtMost(targetYm.lengthOfMonth())), dt.toLocalTime())
+        }
+    }
+    return next.atZone(zone).toInstant().toEpochMilli()
+}
 
 class Db(context: Context) : SQLiteOpenHelper(context.applicationContext, NAME, null, VERSION) {
 
@@ -245,8 +277,10 @@ class Repo(context: Context) {
     val version = MutableStateFlow(0)
 
     private fun bump() {
-        version.value = version.value + 1
+        version.update { it + 1 }
     }
+
+    fun notifyChanged() = bump()
 
     private fun writable(): SQLiteDatabase = db.writableDatabase
 
@@ -460,7 +494,22 @@ class Repo(context: Context) {
             args += "%$keyword%"; args += "%$keyword%"
         }
         if (type != null) { sb.append(" AND r.type=?"); args += type.toString() }
-        if (categoryId != null && categoryId > 0) { sb.append(" AND r.category_id=?"); args += categoryId.toString() }
+        if (categoryId != null && categoryId > 0) {
+            val ids = linkedSetOf(categoryId)
+            val queue = ArrayDeque(listOf(categoryId))
+            while (queue.isNotEmpty()) {
+                val pid = queue.removeFirst()
+                writable().rawQuery("SELECT id FROM category WHERE parent_id=?", arrayOf(pid.toString())).use { c ->
+                    while (c.moveToNext()) {
+                        val cid = c.getLong(0)
+                        if (ids.add(cid)) queue.addLast(cid)
+                    }
+                }
+            }
+            val placeholders = ids.joinToString(",") { "?" }
+            sb.append(" AND r.category_id IN ($placeholders)")
+            ids.forEach { args += it.toString() }
+        }
         if (from != null) { sb.append(" AND r.occurred_at>=?"); args += from.toString() }
         if (to != null) { sb.append(" AND r.occurred_at<?"); args += to.toString() }
         if (labelId != null) {
@@ -489,10 +538,10 @@ class Repo(context: Context) {
             while (c.moveToNext()) {
                 val raw = c.getString(0) ?: ""
                 val sum = c.getLong(1)
-                val ids = if (raw.isBlank()) emptyList()
-                else raw.split(',').mapNotNull { it.trim().toLongOrNull() }
-                if (ids.isEmpty()) untagged += sum
-                else ids.forEach { id -> acc[id] = (acc[id] ?: 0L) + sum }
+                val validIds = if (raw.isBlank()) emptyList()
+                else raw.split(',').mapNotNull { it.trim().toLongOrNull() }.filter { nameById.containsKey(it) }
+                if (validIds.isEmpty()) untagged += sum
+                else validIds.forEach { id -> acc[id] = (acc[id] ?: 0L) + sum }
             }
         }
         val list = acc.entries
@@ -567,7 +616,7 @@ class Repo(context: Context) {
             """SELECT CAST(strftime('%d', r.occurred_at/1000, 'unixepoch', 'localtime') AS INTEGER) d,
                       IFNULL(SUM(CASE WHEN type=1 THEN amount ELSE 0 END),0),
                       IFNULL(SUM(CASE WHEN type=0 THEN amount ELSE 0 END),0)
-               FROM record r WHERE r.book_id=? AND r.occurred_at>=? AND r.occurred_at<? AND r.deleted_at=0
+               FROM record r WHERE r.book_id=? AND r.occurred_at>=? AND r.occurred_at<? AND r.excluded=0 AND r.deleted_at=0
                GROUP BY d ORDER BY d""",
             arrayOf(bookId.toString(), from.toString(), to.toString())
         ).use { c ->
@@ -673,8 +722,11 @@ class Repo(context: Context) {
         bump()
     }
 
-    fun purgeAllDeleted(bookId: Long): Int =
-        writable().delete("record", "book_id=? AND deleted_at>0", arrayOf(bookId.toString()))
+    fun purgeAllDeleted(bookId: Long): Int {
+        val count = writable().delete("record", "book_id=? AND deleted_at>0", arrayOf(bookId.toString()))
+        if (count > 0) bump()
+        return count
+    }
 
     fun addCategory(name: String, icon: String, type: Int, parentId: Long = 0L, defaultAccountId: Long = 0L) {
         val maxSort = writable().rawQuery("SELECT IFNULL(MAX(sort),0) FROM category WHERE type=$type", null).use {
@@ -706,6 +758,7 @@ class Repo(context: Context) {
         try {
             w.execSQL("UPDATE record SET category_id=0 WHERE category_id=?", arrayOf<Any>(id))
             w.execSQL("UPDATE category SET parent_id=0 WHERE parent_id=?", arrayOf<Any>(id))
+            w.execSQL("UPDATE auto_record SET category_id=0 WHERE category_id=?", arrayOf<Any>(id))
             w.delete("budget", "category_id=?", arrayOf(id.toString()))
             w.delete("category", "id=?", arrayOf(id.toString()))
             w.setTransactionSuccessful()
@@ -741,8 +794,13 @@ class Repo(context: Context) {
         bump()
     }
 
-    fun updateAccount(id: Long, name: String, initial: Long) {
-        writable().update("account", ContentValues().apply { put("name", name); put("initial", initial) }, "id=?", arrayOf(id.toString()))
+    fun updateAccount(id: Long, name: String, initial: Long, type: Int? = null) {
+        val values = ContentValues().apply {
+            put("name", name)
+            put("initial", initial)
+            if (type != null) put("type", type)
+        }
+        writable().update("account", values, "id=?", arrayOf(id.toString()))
         bump()
     }
 
@@ -856,13 +914,21 @@ class Repo(context: Context) {
         if (list.size <= 1) return
         val wasDefault = list.firstOrNull { it.id == id }?.isDefault == true
         val w = writable()
-        w.delete("record", "book_id=?", arrayOf(id.toString()))
-        w.delete("budget", "book_id=?", arrayOf(id.toString()))
-        w.delete("book", "id=?", arrayOf(id.toString()))
-        if (wasDefault) {
-            list.firstOrNull { it.id != id }?.let { next ->
-                w.execSQL("UPDATE book SET is_default=1 WHERE id=?", arrayOf<Any>(next.id))
+        w.beginTransaction()
+        try {
+            w.delete("record", "book_id=?", arrayOf(id.toString()))
+            w.delete("budget", "book_id=?", arrayOf(id.toString()))
+            w.delete("template", "book_id=?", arrayOf(id.toString()))
+            w.delete("auto_record", "book_id=?", arrayOf(id.toString()))
+            w.delete("book", "id=?", arrayOf(id.toString()))
+            if (wasDefault) {
+                list.firstOrNull { it.id != id }?.let { next ->
+                    w.execSQL("UPDATE book SET is_default=1 WHERE id=?", arrayOf<Any>(next.id))
+                }
             }
+            w.setTransactionSuccessful()
+        } finally {
+            w.endTransaction()
         }
         bump()
     }
@@ -876,8 +942,50 @@ class Repo(context: Context) {
     }
 
     fun deleteLabel(id: Long) {
-        writable().delete("label", "id=?", arrayOf(id.toString()))
+        val w = writable()
+        val now = System.currentTimeMillis()
+        val pattern = "%,$id,%"
+        w.beginTransaction()
+        try {
+            w.delete("label", "id=?", arrayOf(id.toString()))
+            stripLabelFromTable(w, "record", pattern, id, touchUpdatedAt = now)
+            stripLabelFromTable(w, "template", pattern, id, touchUpdatedAt = null)
+            w.setTransactionSuccessful()
+        } finally {
+            w.endTransaction()
+        }
         bump()
+    }
+
+    private fun stripLabelFromTable(
+        w: SQLiteDatabase,
+        table: String,
+        pattern: String,
+        labelId: Long,
+        touchUpdatedAt: Long?
+    ) {
+        val updates = mutableListOf<Pair<Long, String>>()
+        w.rawQuery(
+            "SELECT id, IFNULL(labels,'') FROM $table WHERE (',' || IFNULL(labels,'') || ',') LIKE ?",
+            arrayOf(pattern)
+        ).use { c ->
+            while (c.moveToNext()) {
+                val rowId = c.getLong(0)
+                val cleaned = c.getString(1)
+                    .split(',')
+                    .mapNotNull { it.trim().toLongOrNull() }
+                    .filter { it != labelId }
+                    .joinToString(",")
+                updates += rowId to cleaned
+            }
+        }
+        updates.forEach { (rowId, cleaned) ->
+            val values = ContentValues().apply {
+                put("labels", cleaned)
+                if (touchUpdatedAt != null) put("updated_at", touchUpdatedAt)
+            }
+            w.update(table, values, "id=?", arrayOf(rowId.toString()))
+        }
     }
 
     // ---------------- 预算 ----------------
@@ -964,15 +1072,17 @@ class Repo(context: Context) {
         bookId: Long, type: Int, amount: Long, categoryId: Long, accountId: Long,
         note: String, cycle: Int, dayOfMonth: Int, interval: Int = 1, endAt: Long = 0L
     ) {
-        val now = java.time.LocalDateTime.now()
-        val startDate = java.time.LocalDate.now()
-        val next = fromLocalMillis(java.time.LocalDateTime.of(startDate, java.time.LocalTime.of(now.hour, 0)))
+        if (amount <= 0L) return
+        val safeInterval = interval.coerceAtLeast(1)
+        val anchorDay = dayOfMonth.coerceIn(1, 31)
+        val baseMillis = fromLocalMillis(LocalDateTime.of(LocalDate.now(), LocalTime.of(9, 0)))
+        val next = computeNextOccurrence(cycle, safeInterval, anchorDay, baseMillis)
         writable().insert("auto_record", null, ContentValues().apply {
             put("book_id", bookId); put("type", type); put("amount", amount)
             put("category_id", categoryId); put("account_id", accountId); put("note", note)
-            put("cycle", cycle); put("day_of_week", 1); put("day_of_month", dayOfMonth)
+            put("cycle", cycle); put("day_of_week", LocalDate.now().dayOfWeek.value); put("day_of_month", anchorDay)
             put("next_at", next); put("enabled", 1)
-            put("interval", interval.coerceAtLeast(1)); put("end_at", endAt)
+            put("interval", safeInterval); put("end_at", endAt)
         })
         bump()
     }
@@ -991,51 +1101,57 @@ class Repo(context: Context) {
     fun runDueAuto(): Int {
         val now = System.currentTimeMillis()
         var created = 0
-        val due = autoRecords().filter { it.enabled && it.nextAt in 1..now }
-        due.forEach { rule ->
-            var cursor = rule.nextAt
-            var guard = 0
-            while (cursor in 1..now && guard < 366) {
-                if (rule.endAt > 0 && cursor > rule.endAt) break
-                writable().insert("record", null, ContentValues().apply {
-                    put("book_id", rule.bookId); put("type", rule.type); put("amount", rule.amount)
-                    put("category_id", rule.categoryId); put("account_id", rule.accountId)
-                    put("note", rule.note); put("labels", ""); put("occurred_at", cursor)
-                    put("created_at", now); put("updated_at", now); put("excluded", 0)
-                })
-                created++
-                cursor = nextOccurrence(rule, cursor)
-                guard++
+        var changed = false
+        val w = writable()
+        w.beginTransaction()
+        try {
+            val bookIds = books().map { it.id }.toSet()
+            val due = autoRecords().filter { it.enabled && it.amount > 0L && it.nextAt in 1..now }
+            due.forEach { rule ->
+                if (rule.bookId !in bookIds) {
+                    w.update(
+                        "auto_record",
+                        ContentValues().apply { put("enabled", 0) },
+                        "id=?", arrayOf(rule.id.toString())
+                    )
+                    changed = true
+                    return@forEach
+                }
+                var cursor = rule.nextAt
+                var guard = 0
+                while (cursor in 1..now && guard < 366) {
+                    if (rule.endAt > 0 && cursor > rule.endAt) break
+                    w.insert("record", null, ContentValues().apply {
+                        put("book_id", rule.bookId); put("type", rule.type); put("amount", rule.amount)
+                        put("category_id", rule.categoryId); put("account_id", rule.accountId)
+                        put("note", rule.note); put("labels", ""); put("occurred_at", cursor)
+                        put("created_at", now); put("updated_at", now); put("excluded", 0)
+                    })
+                    created++
+                    cursor = computeNextOccurrence(rule.cycle, rule.interval, rule.dayOfMonth, cursor)
+                    guard++
+                }
+                val stopped = rule.endAt > 0L && cursor > rule.endAt
+                w.update(
+                    "auto_record",
+                    ContentValues().apply {
+                        put("next_at", cursor)
+                        if (stopped) put("enabled", 0)
+                    },
+                    "id=?", arrayOf(rule.id.toString())
+                )
+                changed = true
             }
-            val stopped = rule.endAt in 1 until cursor
-            writable().update(
-                "auto_record",
-                ContentValues().apply {
-                    put("next_at", cursor)
-                    if (stopped) put("enabled", 0)
-                },
-                "id=?", arrayOf(rule.id.toString())
-            )
+            w.setTransactionSuccessful()
+        } finally {
+            w.endTransaction()
         }
-        if (created > 0) bump()
+        if (created > 0 || changed) bump()
         return created
     }
 
-    private fun nextOccurrence(rule: AutoRecord, fromAt: Long): Long {
-        val zone = java.time.ZoneId.systemDefault()
-        val dt = java.time.Instant.ofEpochMilli(fromAt).atZone(zone).toLocalDateTime()
-        val n = rule.interval.coerceAtLeast(1).toLong()
-        val next = when (rule.cycle) {
-            0 -> dt.plusDays(n)
-            1 -> dt.plusWeeks(n)
-            2 -> dt.plusMonths(n)
-            else -> dt.plusYears(n)
-        }
-        return next.atZone(zone).toInstant().toEpochMilli()
-    }
-
-    private fun fromLocalMillis(dt: java.time.LocalDateTime): Long =
-        dt.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+    private fun fromLocalMillis(dt: LocalDateTime): Long =
+        dt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
 
     fun mutate(block: () -> Unit) {
         block(); bump()
