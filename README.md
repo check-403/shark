@@ -154,7 +154,7 @@ app/src/main/java/com/sharkledger/app/
 │   ├── ShareImage.kt        分享卡片生成与唤起系统分享
 │   ├── BudgetAlert.kt       超支提醒条的「今天不再提示」
 │   ├── ChartPrefs.kt        图表页显示偏好（SharedPreferences）
-│   └── Security.kt          手势 / 指纹解锁，轨迹只存哈希
+│   └── Security.kt          PIN / 手势 / 指纹解锁，凭据采用 PBKDF2 随机盐哈希存储
 └── ui/
     ├── Theme.kt             配色、排版、形状
     ├── Format.kt            金额与日期格式化（java.time）
@@ -211,3 +211,8 @@ app/src/main/java/com/sharkledger/app/
 ## 数据说明
 
 所有数据存放于应用私有目录的 `sharkledger.db`，不发起任何网络请求。卸载应用会一并删除数据，迁移请先在「设置 → 备份全部数据」导出 JSON。
+
+## 开源协议
+
+- **源码许可**：本项目自身源码采用 [MIT License](LICENSE)。
+- **第三方组件**：详见 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)（AndroidX、Jetpack Compose、Kotlin 与 Gradle Wrapper 为 Apache-2.0；仅测试依赖 JUnit 为 EPL-1.0）。

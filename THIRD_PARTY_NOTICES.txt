@@ -1,0 +1,44 @@
+SharkLedger · 第三方组件与许可
+
+本项目自身源码采用 MIT License（见根目录 LICENSE）。
+应用构建与发布产物包含或依赖以下第三方开源组件：
+
+────────────────────────────────────────
+1. AndroidX
+   包含：core-ktx、lifecycle-runtime-ktx、lifecycle-viewmodel-compose、
+         activity-compose、navigation-compose、biometric
+   许可：Apache License 2.0
+   版权：Copyright (c) The Android Open Source Project
+   来源：https://developer.android.com/jetpack/androidx
+   分发形式：经 Gradle 依赖以 AAR / JAR 引入，未修改
+
+2. Jetpack Compose
+   包含：compose-bom、ui、ui-graphics、ui-tooling-preview、
+         material3、material-icons-extended
+   许可：Apache License 2.0
+   版权：Copyright (c) The Android Open Source Project
+   来源：https://developer.android.com/jetpack/compose
+   分发形式：经 Gradle 依赖以 AAR / JAR 引入，未修改
+
+3. Kotlin 标准库与 kotlinx-coroutines-android
+   许可：Apache License 2.0
+   版权：Copyright (c) JetBrains s.r.o.
+   来源：https://github.com/JetBrains/kotlin
+         https://github.com/Kotlin/kotlinx.coroutines
+   分发形式：经 Gradle 依赖以 JAR 引入，未修改
+
+4. Gradle Wrapper
+   包含：gradlew、gradlew.bat、gradle/wrapper/gradle-wrapper.jar
+   许可：Apache License 2.0
+   版权：Copyright (c) Gradle Inc.
+   来源：https://github.com/gradle/gradle
+
+5. JUnit 4（仅单元测试，不打包进 APK）
+   版本：4.13.2
+   许可：Eclipse Public License 1.0
+   版权：Copyright (c) JUnit Contributors
+   来源：https://github.com/junit-team/junit4
+
+────────────────────────────────────────
+Apache License 2.0 完整条款见：https://www.apache.org/licenses/LICENSE-2.0
+Eclipse Public License 1.0 完整条款见：https://www.eclipse.org/legal/epl-v10.html
